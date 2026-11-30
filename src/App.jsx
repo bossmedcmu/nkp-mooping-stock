@@ -22,6 +22,7 @@ import {
   computeAnalytics,
   extractFiscalYears,
   extractServiceModes,
+  extractUnitNames,
 } from './utils/analyticsEngine.js';
 import { clearSession, getActiveSession } from './utils/authCrypto.js';
 import { buildUnitSummaryCsv, downloadCsvFile } from './utils/csvExporter.js';
@@ -84,6 +85,32 @@ export default function App() {
   const serviceModes = useMemo(
     () => extractServiceModes(dataset.allRecords),
     [dataset.allRecords]
+  );
+
+  const unitNames = useMemo(
+    () => extractUnitNames(dataset.allRecords),
+    [dataset.allRecords]
+  );
+
+  const printInitialFilters = useMemo(
+    () => ({
+      fiscalYear: selectedFiscalYear,
+      datasetMode,
+      quarter: selectedQuarter,
+      month: selectedMonth,
+      dateStart,
+      dateEnd,
+      serviceMode: selectedServiceMode,
+    }),
+    [
+      selectedFiscalYear,
+      datasetMode,
+      selectedQuarter,
+      selectedMonth,
+      dateStart,
+      dateEnd,
+      selectedServiceMode,
+    ]
   );
 
   const activeFilterCount = useMemo(() => {
@@ -544,6 +571,9 @@ export default function App() {
         allRecords={dataset.allRecords}
         selectedFiscalYear={selectedFiscalYear}
         fiscalYears={fiscalYears}
+        unitNames={unitNames}
+        serviceModes={serviceModes}
+        initialFilters={printInitialFilters}
         lastUpdatedLabel={dataset.lastUpdatedLabel}
       />
     </div>

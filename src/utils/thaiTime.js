@@ -194,6 +194,24 @@ export function formatThaiDate(dateStr, shortMonth = true) {
   return `${p.day} ${mLabel} ${beYear}`;
 }
 
+export function formatThaiDateSlash(dateStr) {
+  const p = parseDateString(dateStr);
+  if (!p) return '-';
+  return `${p.day}/${p.month}/${p.year + 543}`;
+}
+
+export function getCalendarBeYearForFiscalMonth(fiscalYear, monthNum) {
+  if (fiscalYear === null || fiscalYear === undefined || fiscalYear === '' || fiscalYear === 'ALL') {
+    return null;
+  }
+  const fy = Number(fiscalYear);
+  const m = Number(monthNum);
+  if (!Number.isFinite(fy) || !Number.isFinite(m) || m < 1 || m > 12) {
+    return null;
+  }
+  return m >= 10 ? fy - 1 : fy;
+}
+
 export function formatThaiMonthYear(yearCe, monthNum, shortMonth = true) {
   const beYear = Number(yearCe) + 543;
   const mLabel = getThaiMonthLabel(monthNum, shortMonth);

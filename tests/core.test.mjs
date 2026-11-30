@@ -2,11 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  formatThaiDateSlash,
   getBangkokDayOfWeek,
+  getCalendarBeYearForFiscalMonth,
   getThaiFiscalQuarter,
   getThaiFiscalYear,
   parseDateString,
 } from '../src/utils/thaiTime.js';
+import {
+  buildRegisterReportTitle,
+  getDefaultSortForReportType,
+  getSortOptionsForReportType,
+  sortPrintRows,
+} from '../src/utils/printReportHelpers.js';
 import { normalizeAllData } from '../src/utils/dataNormalizer.js';
 import {
   computeAnalytics,
@@ -219,4 +227,107 @@ test('NungMeaw Q&A engine answers top unit, Lab vs Drug, entitlements, peak peri
     assert.ok(bLeft >= 12);
     assert.ok(bLeft + bMaxW <= s.vp.w - 12);
   }
+});
+
+test('Print Report helpers format compact BE dates, compute fiscal calendar years, sort rows, and build titles', () => {
+  assert.equal(formatThaiDateSlash('2026-10-06'), '6/10/2569');
+  assert.equal(formatThaiDateSlash('2027-01-15'), '15/1/2570');
+  assert.equal(formatThaiDateSlash('invalid-date'), '-');
+
+  assert.equal(getCalendarBeYearForFiscalMonth(2570, 10), 2569);
+  assert.equal(getCalendarBeYearForFiscalMonth('2570', '12'), 2569);
+  assert.equal(getCalendarBeYearForFiscalMonth(2570, 1), 2570);
+  assert.equal(getCalendarBeYearForFiscalMonth('ALL', 10), null);
+
+  assert.deepEqual(getDefaultSortForReportType('register'), { field: 'date', dir: 'asc' });
+  assert.ok(getSortOptionsForReportType('register').some((o) => o.field === 'unit'));
+
+  const sampleRegisterRows = [
+    {
+      key: '1',
+      operationDate: '2026-10-08',
+      unitName: 'รพ.สต.บ้านทุ่งโป่ง',
+      serviceMode: 'F/U Lab',
+      entitlements: { ucNkp: 3, ucMaesa: 4, ucKhajao: 0 },
+      total: 9,
+    },
+    {
+      key: '2',
+      operationDate: '2026-10-06',
+      unitName: 'รพ.สต.บ้านขี้เหล็กหลวง',
+      serviceMode: 'F/U Lab',
+      entitlements: { ucNkp: 0, ucMaesa: 2, ucKhajao: 0 },
+      total: 2,
+    },
+    {
+      key: '3',
+      operationDate: '2026-10-06',
+      unitName: 'รพ.สต.บ้านดอนตัน',
+      serviceMode: 'Yearly Lab',
+      entitlements: { ucNkp: 10, ucMaesa: 1, ucKhajao: 0 },
+      total: 12,
+    },
+  ];
+
+  const byDateAsc = sortPrintRows(sampleRegisterRows, 'register', 'date', 'asc');
+  assert.deepEqual(
+    byDateAsc.map((r) => r.key),
+    ['2', '3', '1']
+  );
+
+  const byDateDesc = sortPrintRows(sampleRegisterRows, 'register', 'date', 'desc');
+  assert.equal(byDateDesc[0].key, '1');
+
+  const byTotalDesc = sortPrintRows(sampleRegisterRows, 'register', 'total', 'desc');
+  assert.deepEqual(
+    byTotalDesc.map((r) => r.key),
+    ['3', '1', '2']
+  );
+
+  const byUnitAsc = sortPrintRows(sampleRegisterRows, 'register', 'unit', 'asc');
+  assert.equal(byUnitAsc[0].unitName, 'รพ.สต.บ้านขี้เหล็กหลวง');
+
+  const sampleUnitRows = [
+    { key: 'B', label: 'ข', totalPatients: 10, sessions: 2 },
+    { key: 'A', label: 'ก', totalPatients: 25, sessions: 5 },
+  ];
+  const unitSortedAsc = sortPrintRows(sampleUnitRows, 'unit', 'label', 'asc');
+  assert.deepEqual(
+    unitSortedAsc.map((r) => r.key),
+    ['A', 'B']
+  );
+  const unitSortedTotalDesc = sortPrintRows(sampleUnitRows, 'unit', 'total', 'desc');
+  assert.deepEqual(
+    unitSortedTotalDesc.map((r) => r.key),
+    ['A', 'B']
+  );
+
+  assert.equal(
+    buildRegisterReportTitle({
+      scope: 'lab',
+      month: '10',
+      fiscalYear: '2570',
+    }),
+    'ทะเบียนสิ่งส่งตรวจทางห้องปฏิบัติการ เครือข่าย รพ.นครพิงค์ ประจำเดือน ตุลาคม 2569 ปีงบประมาณ 2570'
+  );
+
+  assert.equal(
+    buildRegisterReportTitle({
+      scope: 'drug',
+      month: '1',
+      fiscalYear: '2570',
+    }),
+    'ทะเบียนเบิกยาที่ไม่มีใช้ใน รพ.สต. เครือข่าย รพ.นครพิงค์ ประจำเดือน มกราคม 2570 ปีงบประมาณ 2570'
+  );
+
+  const rangeTitle = buildRegisterReportTitle({
+    scope: 'ALL',
+    dateStart: '2026-10-01',
+    dateEnd: '2026-10-31',
+    fiscalYear: '2570',
+  });
+  assert.ok(rangeTitle.includes('ทะเบียนสนับสนุนบริการเครือข่าย รพ.นครพิงค์'));
+  assert.ok(rangeTitle.includes('1 ต.ค. 2569'));
+  assert.ok(rangeTitle.includes('31 ต.ค. 2569'));
+  assert.ok(rangeTitle.includes('ปีงบประมาณ 2570'));
 });

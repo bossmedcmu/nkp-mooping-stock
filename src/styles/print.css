@@ -87,6 +87,44 @@
   padding: 3px 2px;
 }
 
+.a4-register-table {
+  font-size: 8pt;
+}
+
+.a4-register-table thead th {
+  font-size: 7.5pt;
+  line-height: 1.25;
+  padding: 4px 3px;
+}
+
+.a4-register-table td {
+  padding: 3.5px 4px;
+}
+
+.a4-register-table.a4-table-portrait-full {
+  font-size: 6.7pt;
+}
+
+.a4-register-table.a4-table-portrait-full thead th {
+  font-size: 6.3pt;
+  padding: 3px 2px;
+}
+
+.a4-register-table.a4-table-portrait-full td {
+  padding: 2.5px 2px;
+}
+
+.register-type-tag {
+  display: inline-block;
+  font-size: 0.82em;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
 .a4-print-table thead th {
   background-color: #fdf2f8 !important;
   color: #831843 !important;
@@ -166,5 +204,13 @@
     padding: 0 !important;
     box-shadow: none !important;
     border-radius: 0 !important;
+  }
+
+  .a4-print-table thead {
+    display: table-header-group;
+  }
+
+  .a4-print-table tfoot {
+    display: table-row-group;
   }
 }
