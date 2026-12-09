@@ -4,6 +4,7 @@
  */
 
 import { ENTITLEMENT_FIELDS } from './dataNormalizer.js';
+import { buildAdvancedAnalytics } from './analyticsAdvanced.js';
 import {
   formatThaiDate,
   formatThaiMonthYear,
@@ -421,6 +422,14 @@ export function computeAnalytics(allRecords, filters = {}) {
     }))
     .sort((a, b) => b.patients - a.patients);
 
+  const advanced = buildAdvancedAnalytics({
+    filtered,
+    byUnit,
+    byMonth,
+    entitlementSummary,
+    totalPatients: summary.totalPatients,
+  });
+
   const insights = buildActionableInsights({
     summary,
     byUnit,
@@ -429,6 +438,7 @@ export function computeAnalytics(allRecords, filters = {}) {
     labModes,
     drugModes,
     filtered,
+    advanced,
   });
 
   const deepAnalytics = buildDeepAnalytics({
@@ -440,6 +450,8 @@ export function computeAnalytics(allRecords, filters = {}) {
     byDayOfWeek,
     entitlementSummary,
   });
+
+  deepAnalytics.dataQuality.duplicates = advanced.duplicates;
 
   return {
     filtered,
@@ -455,6 +467,15 @@ export function computeAnalytics(allRecords, filters = {}) {
     drugModes,
     insights,
     deepAnalytics,
+    yoy: advanced.yoy,
+    forecast: advanced.forecast,
+    unitEntitlementProfile: advanced.unitEntitlementProfile,
+    unitMix: advanced.unitMix,
+    coverage: advanced.coverage,
+    yearlyCycle: advanced.yearlyCycle,
+    drugModeTrend: advanced.drugModeTrend,
+    prescriberMix: advanced.prescriberMix,
+    unitQualityScore: advanced.unitQualityScore,
   };
 }
 
@@ -667,16 +688,21 @@ function buildDeepAnalytics({
   // 7. Data Quality & Timeliness
   let onTimeSameDayCount = 0;
   let onTimeWithin1DayCount = 0;
+  let missingTotalCount = 0;
   let totalLagDays = 0;
   let maxLagDays = 0;
   const lagUnitMap = new Map();
   const mismatchRecords = [];
   const delayedRecords = [];
+  const negativeLagRecords = [];
 
   for (const r of filtered) {
-    const effectiveLag = Math.max(0, r.lagDays || 0);
-    if (effectiveLag === 0) onTimeSameDayCount += 1;
-    if (effectiveLag <= 1) onTimeWithin1DayCount += 1;
+    const rawLag = r.lagDays || 0;
+    const effectiveLag = rawLag < 0 ? 0 : rawLag;
+    if (rawLag < 0) negativeLagRecords.push(r);
+    if (r.dataFlags?.missingReportedTotal) missingTotalCount += 1;
+    if (rawLag === 0) onTimeSameDayCount += 1;
+    if (rawLag >= 0 && rawLag <= 1) onTimeWithin1DayCount += 1;
     totalLagDays += effectiveLag;
     if (effectiveLag > maxLagDays) maxLagDays = effectiveLag;
 
@@ -697,7 +723,7 @@ function buildDeepAnalytics({
     if (effectiveLag > 1) {
       lu.delayedSessions += 1;
       delayedRecords.push(r);
-    } else {
+    } else if (rawLag >= 0) {
       lu.within1DaySessions += 1;
     }
 
@@ -736,6 +762,11 @@ function buildDeepAnalytics({
       totalSessions > 0 ? Number(((onTimeWithin1DayCount / totalSessions) * 100).toFixed(1)) : 0,
     avgLagDays: totalSessions > 0 ? Number((totalLagDays / totalSessions).toFixed(1)) : 0,
     maxLagDays,
+    missingTotalCount,
+    negativeLagCount: negativeLagRecords.length,
+    negativeLagRecords: negativeLagRecords
+      .sort((a, b) => (a.lagDays || 0) - (b.lagDays || 0))
+      .slice(0, 30),
     lagByUnit,
     mismatchRecords,
     delayedRecords: delayedRecords.sort((a, b) => b.lagDays - a.lagDays).slice(0, 30),
@@ -761,6 +792,7 @@ function buildActionableInsights({
   labModes,
   drugModes,
   filtered,
+  advanced,
 }) {
   if (!filtered.length) {
     return {
@@ -854,7 +886,77 @@ function buildActionableInsights({
     });
   }
 
+  // 6. คุณภาพการบันทึกข้อมูลรายหน่วย
+  const lowQualityUnits = advanced.unitQualityScore.units.filter((u) => u.score < 80);
+  if (lowQualityUnits.length > 0) {
+    recommendations.push({
+      id: 'unit-quality-training',
+      priority: 'medium',
+      category: 'คุณภาพการบันทึกข้อมูล',
+      icon: 'bi-clipboard-check',
+      finding: `มี ${lowQualityUnits.length} หน่วยที่คะแนนคุณภาพข้อมูลต่ำกว่า 80 คะแนน (ต่ำสุดคือ "${lowQualityUnits[0].unitName}" ที่ ${lowQualityUnits[0].score} คะแนน)`,
+      action:
+        'จัดอบรมสั้นให้ผู้บันทึกของหน่วยเหล่านี้ เรื่องการกรอกยอดรวมให้ตรงกับผลรวมสิทธิ การบันทึกภายในวันเดียวกัน และการไม่กรอกข้อมูลซ้ำก่อนปิดรอบเดือนถัดไป',
+    });
+  }
+
+  // 7. หน่วยที่ค้างส่งข้อมูล
+  const overdueUnits = advanced.coverage.units.filter((u) => u.status === 'overdue');
+  if (overdueUnits.length > 0) {
+    recommendations.push({
+      id: 'coverage-overdue',
+      priority: 'high',
+      category: 'ความครบถ้วนของข้อมูล',
+      icon: 'bi-calendar2-check',
+      finding: `มี ${overdueUnits.length} หน่วยที่ไม่มีข้อมูลใหม่เกิน ${advanced.coverage.overdueDays} วัน นับถึง ${formatThaiDate(advanced.coverage.referenceDate, true)} (นานสุดคือ "${overdueUnits[0].unitName}" ${overdueUnits[0].daysSinceLast} วัน)`,
+      action:
+        'ประสานผู้รับผิดชอบของหน่วยดังกล่าวเพื่อยืนยันว่ายังมีการเบิกยาหรือส่งตรวจจริง หากมีให้บันทึกย้อนหลังทันที หากไม่มีให้บันทึกเหตุผลไว้ในรายงานการประชุมเครือข่าย',
+    });
+  }
+
+  // 8. คาดการณ์ปริมาณสิ้นปีงบประมาณ
+  if (advanced.forecast.monthsElapsed >= 2) {
+    recommendations.push({
+      id: 'forecast-full-year',
+      priority: 'low',
+      category: 'การวางแผนกำลังคนและงบประมาณ',
+      icon: 'bi-graph-up-arrow',
+      finding: `จากข้อมูล ${advanced.forecast.monthsElapsed} เดือนในปีงบ ${advanced.forecast.fiscalYear} คาดว่าทั้งปีจะรับบริการราว ${advanced.forecast.runRateTotal.toLocaleString()} ราย (อัตราเฉลี่ย) หรือ ${advanced.forecast.ewmaTotal.toLocaleString()} ราย หากให้น้ำหนักเดือนล่าสุด`,
+      action:
+        'ใช้ตัวเลขคาดการณ์นี้ตั้งกรอบกำลังคนและงบประมาณล่วงหน้า แล้วติดตามทุกเดือนว่าจริงต่ำหรือสูงกว่ากรอบเท่าไร',
+    });
+  }
+
+  // 9. การพึ่งแพทย์ Staff ในการสั่งยา
+  if (advanced.prescriberMix.reliable && advanced.prescriberMix.staffRows > 0) {
+    const topStaffUnit = [...advanced.prescriberMix.byUnit].sort((a, b) => b.staffPct - a.staffPct)[0];
+    recommendations.push({
+      id: 'prescriber-staff-share',
+      priority: 'low',
+      category: 'บทบาทผู้สั่งยาในเครือข่าย',
+      icon: 'bi-person-badge',
+      finding: `ตั้งแต่เริ่มเก็บข้อมูลวันที่ ${formatThaiDate(advanced.prescriberMix.trackedFrom, true)} มี ${advanced.prescriberMix.staffPct}% ของการเบิกยาที่แพทย์ Staff เป็นผู้สั่ง${topStaffUnit ? ` โดยหน่วย "${topStaffUnit.unitName}" มีสัดส่วนสูงสุด ${topStaffUnit.staffPct}%` : ''}`,
+      action:
+        'ทบทวนว่าการสั่งยาโดยแพทย์ Staff กระจุกที่หน่วยใด และพิจารณาจัดรอบแพทย์เยี่ยมหน่วยหรือเพิ่มอำนาจสั่งยา หากเป็นภาระระยะยาว',
+    });
+  }
+
   const qualityAlerts = [];
+  if (advanced.duplicates.groups.length > 0) {
+    qualityAlerts.push(
+      `พบ ${advanced.duplicates.rowCount} แถวที่เข้าข่ายบันทึกซ้ำ (หน่วย วัน และยอดเดียวกัน)`
+    );
+  }
+  const negativeLagRows = filtered.filter((r) => (r.lagDays || 0) < 0).length;
+  if (negativeLagRows > 0) {
+    qualityAlerts.push(
+      `พบ ${negativeLagRows} แถวที่วันบันทึกอยู่ก่อนวันที่ดำเนินการ (อาจกรอกวันที่ผิด)`
+    );
+  }
+  const missingTotalRows = filtered.filter((r) => r.dataFlags?.missingReportedTotal).length;
+  if (missingTotalRows > 0) {
+    qualityAlerts.push(`พบ ${missingTotalRows} แถวที่ช่องยอดรวมว่างหรือเป็นขีด`);
+  }
   if (summary.mismatchCount > 0) {
     qualityAlerts.push(
       `พบ ${summary.mismatchCount} แถวที่ผลรวม 8 สิทธิไม่ตรงกับคอลัมน์ "รวม" ในชีทต้นทาง`

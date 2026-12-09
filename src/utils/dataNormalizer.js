@@ -3,6 +3,7 @@
  * 1. รายการสนับสนุนส่งสิ่งส่งตรวจทางห้องปฏิบัติการ (lab)
  * 2. ทะเบียนเบิกยาที่ไม่มีใช้ใน รพ.สต. (drug)
  *
+ * จับหัวคอลัมน์แบบตรงตัวก่อน แล้วค่อยเดาจากคำเมื่อชีทใช้ชื่อต่างจากที่คาด
  * รองรับหัวคอลัมน์ที่มีช่องว่างซ้ำและลำดับคอลัมน์สิทธิที่สลับกันระหว่าง 2 ชีท
  */
 
@@ -26,6 +27,36 @@ export const ENTITLEMENT_FIELDS = [
   { key: 'welfare', label: 'อนุเคราะห์', shortLabel: 'อนุเคราะห์', color: '#94a3b8' },
 ];
 
+/** ชื่อหัวคอลัมน์ที่ระบบรู้จักแบบตรงตัว — มาก่อนการเดาจากคำเสมอ */
+const HEADER_MAP = {
+  lab: {
+    unitName: ['รายชื่อ รพ.สต.'],
+    operationDate: ['วันที่ดำเนินการ'],
+    timestamp: ['ประทับเวลา'],
+    serviceMode: ['ลักษณะการส่งสิ่งส่งตรวจ'],
+    total: ['รวม'],
+  },
+  drug: {
+    unitName: ['รายชื่อ รพ.สต.'],
+    operationDate: ['วันที่ดำเนินการ'],
+    timestamp: ['ประทับเวลา'],
+    serviceMode: ['ลักษณะการรับยา'],
+    total: ['รวม'],
+    prescribedBy: ['แพทย์สั่งยา'],
+  },
+};
+
+/** ใช้เมื่อชีทเปลี่ยนชื่อหัวคอลัมน์ และไม่ตรงกับ HEADER_MAP */
+const HEADER_FALLBACK = {
+  unitName: (k) => k.includes('รายชื่อ') || k.includes('รพ.สต'),
+  operationDate: (k) => k.includes('วันที่ดำเนินการ'),
+  timestamp: (k) => k.includes('ประทับเวลา'),
+  total: (k) => k === 'รวม' || k.startsWith('รวม'),
+  prescribedBy: (k) => k.includes('แพทย์สั่งยา'),
+};
+
+const EMPTY_MARKS = ['-', '—', '–'];
+
 function cleanHeader(header) {
   return String(header || '').replace(/\s+/g, ' ').trim();
 }
@@ -33,16 +64,46 @@ function cleanHeader(header) {
 function parseNumericCell(val) {
   if (val === null || val === undefined) return 0;
   const s = String(val).trim();
-  if (!s || s === '-' || s === '—' || s === '–') return 0;
+  if (!s || EMPTY_MARKS.includes(s)) return 0;
   const cleaned = s.replace(/,/g, '');
   const n = Number(cleaned);
   return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+/** บอกว่าช่องนี้ "มีตัวเลขจริง" หรือ "ว่าง/เป็นขีด" — ใช้แยกยอดขาดออกจากยอดศูนย์ */
+function hasNumericValue(val) {
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim();
+  if (!s || EMPTY_MARKS.includes(s)) return false;
+  return Number.isFinite(Number(s.replace(/,/g, '')));
 }
 
 function findFieldValue(normalizedObj, predicates) {
   for (const [k, v] of Object.entries(normalizedObj)) {
     for (const pred of predicates) {
       if (pred(k)) return v;
+    }
+  }
+  return '';
+}
+
+/**
+ * หาค่าของฟิลด์หนึ่ง: ชื่อตรงตัวก่อน (และจองคอลัมน์ไว้ไม่ให้ฟิลด์อื่นแย่ง) แล้วค่อยเดาจากคำ
+ */
+function pickField(normalizedObj, exactNames, fallbackPredicate, used) {
+  for (const name of exactNames || []) {
+    if (!used.has(name) && Object.prototype.hasOwnProperty.call(normalizedObj, name)) {
+      used.add(name);
+      return normalizedObj[name];
+    }
+  }
+  if (fallbackPredicate) {
+    for (const [k, v] of Object.entries(normalizedObj)) {
+      if (used.has(k)) continue;
+      if (fallbackPredicate(k)) {
+        used.add(k);
+        return v;
+      }
     }
   }
   return '';
@@ -77,6 +138,19 @@ function extractEntitlements(normalizedObj) {
   };
 }
 
+/**
+ * จัดประเภทผู้สั่งยาเป็น staff | blank | other
+ * ห้ามตัดสินว่า blank คือแพทย์ รพ.สต. ที่ชั้นนี้ เพราะต้องรู้วันเริ่มเก็บก่อน
+ */
+function classifyPrescriber(raw) {
+  const value = String(raw === null || raw === undefined ? '' : raw)
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!value || EMPTY_MARKS.includes(value)) return { prescribedBy: '', prescriberSource: 'blank' };
+  if (/^แพทย์\s*staff$/i.test(value)) return { prescribedBy: value, prescriberSource: 'staff' };
+  return { prescribedBy: value, prescriberSource: 'other' };
+}
+
 export function normalizeDatasetRows(rawRows, datasetType) {
   if (!Array.isArray(rawRows)) return [];
 
@@ -87,8 +161,11 @@ export function normalizeDatasetRows(rawRows, datasetType) {
         normalizedObj[cleanHeader(k)] = v;
       }
 
+      const map = HEADER_MAP[datasetType] || HEADER_MAP.lab;
+      const used = new Set();
+
       const unitName = String(
-        findFieldValue(normalizedObj, [(k) => k.includes('รายชื่อ') || k.includes('รพ.สต')])
+        pickField(normalizedObj, map.unitName, HEADER_FALLBACK.unitName, used)
       )
         .replace(/\s+/g, ' ')
         .trim();
@@ -96,21 +173,35 @@ export function normalizeDatasetRows(rawRows, datasetType) {
       if (!unitName) return null;
 
       const timestamp = String(
-        findFieldValue(normalizedObj, [(k) => k.includes('ประทับเวลา')])
+        pickField(normalizedObj, map.timestamp, HEADER_FALLBACK.timestamp, used)
       ).trim();
 
       const rawOpDate = String(
-        findFieldValue(normalizedObj, [(k) => k.includes('วันที่ดำเนินการ')])
+        pickField(normalizedObj, map.operationDate, HEADER_FALLBACK.operationDate, used)
       ).trim();
 
-      const operationDate = toDateKey(rawOpDate) || toDateKey(timestamp);
+      const opDateParsed = parseDateString(rawOpDate);
+      const timestampParsed = parseDateString(timestamp);
+      const operationDate = opDateParsed
+        ? toDateKey(rawOpDate)
+        : timestampParsed
+          ? toDateKey(timestamp)
+          : '';
+
+      if (!operationDate) return null;
+
       const parsedDate = parseDateString(operationDate);
       if (!parsedDate) return null;
 
-      const serviceModeRaw =
-        datasetType === 'lab'
-          ? findFieldValue(normalizedObj, [(k) => k.includes('ลักษณะการส่งสิ่งส่งตรวจ')])
-          : findFieldValue(normalizedObj, [(k) => k.includes('ลักษณะการรับยา')]);
+      const serviceModeRaw = pickField(
+        normalizedObj,
+        map.serviceMode,
+        (k) =>
+          datasetType === 'lab'
+            ? k.includes('ลักษณะการส่งสิ่งส่งตรวจ')
+            : k.includes('ลักษณะการรับยา'),
+        used
+      );
 
       const serviceMode = String(serviceModeRaw || 'ไม่ระบุ').replace(/\s+/g, ' ').trim();
       const entitlements = extractEntitlements(normalizedObj);
@@ -118,15 +209,23 @@ export function normalizeDatasetRows(rawRows, datasetType) {
         (sum, f) => sum + (entitlements[f.key] || 0),
         0
       );
-      const reportedTotalRaw = findFieldValue(normalizedObj, [(k) => k === 'รวม' || k.startsWith('รวม')]);
+
+      const reportedTotalRaw = pickField(normalizedObj, map.total, HEADER_FALLBACK.total, used);
       const reportedTotal = parseNumericCell(reportedTotalRaw);
+      const reportedTotalPresent = hasNumericValue(reportedTotalRaw);
       const total = reportedTotal > 0 ? reportedTotal : computedTotal;
-      const hasMismatch = reportedTotalRaw !== '' && reportedTotal !== computedTotal;
+      const hasMismatch = reportedTotalPresent && reportedTotal !== computedTotal;
+
+      const prescriberRaw = String(
+        pickField(normalizedObj, map.prescribedBy, HEADER_FALLBACK.prescribedBy, used)
+      );
+      const { prescribedBy, prescriberSource } = classifyPrescriber(prescriberRaw);
 
       const fiscalYear = getThaiFiscalYear(operationDate);
       const quarter = getThaiFiscalQuarter(operationDate);
       const dayOfWeek = getDayOfWeekFromDateKey(operationDate);
-      const lagDays = diffDays(operationDate, timestamp);
+      const lagDays =
+        opDateParsed && timestampParsed ? diffDays(operationDate, toDateKey(timestamp)) : 0;
 
       return {
         id: `${datasetType}-${index}-${operationDate}`,
@@ -144,6 +243,14 @@ export function normalizeDatasetRows(rawRows, datasetType) {
         lagDays,
         unitName,
         serviceMode,
+        prescribedBy,
+        prescriberSource,
+        dataFlags: {
+          invalidOperationDate: Boolean(rawOpDate) && !opDateParsed,
+          invalidTimestamp: Boolean(timestamp) && !timestampParsed,
+          negativeLag: lagDays < 0,
+          missingReportedTotal: !reportedTotalPresent,
+        },
         entitlements,
         computedTotal,
         reportedTotal,
@@ -164,5 +271,33 @@ export function normalizeAllData(labRawRows, drugRawRows) {
     labRecords,
     drugRecords,
     allRecords,
+    droppedRows: collectDroppedRows(labRawRows, labRecords, 'lab').concat(
+      collectDroppedRows(drugRawRows, drugRecords, 'drug')
+    ),
   };
+}
+
+/** แถวที่ถูกตัดออกเพราะวันที่ใช้ไม่ได้ — ต้องรายงานได้ ไม่หายเงียบ */
+function collectDroppedRows(rawRows, records, datasetType) {
+  if (!Array.isArray(rawRows)) return [];
+  const kept = records.length;
+  if (rawRows.length === kept) return [];
+  const dropped = [];
+  for (const raw of rawRows) {
+    const obj = {};
+    for (const [k, v] of Object.entries(raw || {})) obj[cleanHeader(k)] = v;
+    const unitName = String(
+      findFieldValue(obj, [(k) => k.includes('รายชื่อ') || k.includes('รพ.สต')])
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    const opRaw = String(findFieldValue(obj, [(k) => k.includes('วันที่ดำเนินการ')])).trim();
+    const tsRaw = String(findFieldValue(obj, [(k) => k.includes('ประทับเวลา')])).trim();
+    if (!unitName) {
+      dropped.push({ datasetType, unitName: '', reason: 'missing-unit' });
+    } else if (!parseDateString(opRaw) && !parseDateString(tsRaw)) {
+      dropped.push({ datasetType, unitName, reason: 'invalid-date', operationDateRaw: opRaw });
+    }
+  }
+  return dropped;
 }

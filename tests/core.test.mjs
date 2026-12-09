@@ -160,7 +160,9 @@ test('Deep Analytics computes MoM growth, Pareto 80/20, Unit Tiers, Heatmaps, an
 test('CSV Exporter adds UTF-8 BOM and neutralizes formula injection characters', () => {
   assert.equal(escapeCsvCell('=CMD()'), "'=CMD()");
   assert.equal(escapeCsvCell('+1+1'), "'+1+1");
-  assert.equal(escapeCsvCell('-123'), "'-123");
+  // ตัวเลขติดลบต้องไม่ถูกแปลงเป็นข้อความ (แก้จากการใส่ ' นำหน้าทุกค่าที่เริ่มด้วย -)
+  assert.equal(escapeCsvCell('-123'), '-123');
+  assert.equal(escapeCsvCell('-1+2'), "'-1+2");
   assert.equal(escapeCsvCell('@SUM(A1)'), "'@SUM(A1)");
   assert.equal(escapeCsvCell('รพ.สต.บ้านใหม่, เชียงใหม่'), '"รพ.สต.บ้านใหม่, เชียงใหม่"');
 

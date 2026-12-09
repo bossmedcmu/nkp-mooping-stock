@@ -31,35 +31,29 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Compute salted SHA-256 auth hashes from GitHub Secrets
+      - name: Prepare build environment (public endpoint only)
         env:
-          RAW_USER: ${{ secrets.APP_USERNAME }}
-          RAW_PASS: ${{ secrets.APP_PASSWORD }}
           SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
-          SCRIPT_KEY: ${{ secrets.APPS_SCRIPT_API_KEY }}
         run: |
           node -e '
-            const crypto = require("crypto");
             const fs = require("fs");
-            const user = (process.env.RAW_USER || "").trim().toLowerCase();
-            const pass = process.env.RAW_PASS || "";
-            if (!user || !pass) {
-              console.error("Missing APP_USERNAME or APP_PASSWORD in GitHub Secrets.");
+            const url = (process.env.SCRIPT_URL || "").trim();
+            if (!url) {
+              console.error("Missing APPS_SCRIPT_URL in GitHub Secrets.");
               process.exit(1);
             }
-            const salt = crypto.randomBytes(16).toString("hex");
-            const userHash = crypto.createHash("sha256").update(salt + ":" + user).digest("hex");
-            const passHash = crypto.createHash("sha256").update(salt + ":" + pass).digest("hex");
-            const envFile = process.env.GITHUB_ENV;
-            fs.appendFileSync(envFile, `VITE_AUTH_SALT=${salt}\n`);
-            fs.appendFileSync(envFile, `VITE_AUTH_USER_HASH=${userHash}\n`);
-            fs.appendFileSync(envFile, `VITE_AUTH_PASS_HASH=${passHash}\n`);
-            fs.appendFileSync(envFile, `VITE_APPS_SCRIPT_URL=${(process.env.SCRIPT_URL || "").trim()}\n`);
-            fs.appendFileSync(envFile, `VITE_APPS_SCRIPT_API_KEY=${(process.env.SCRIPT_KEY || "").trim()}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `VITE_APPS_SCRIPT_URL=${url}\n`);
           '
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Guard - no credential variable may reach the bundle
+        run: |
+          if grep -rqE "APPS_SCRIPT_API_KEY|VITE_AUTH_PASS_HASH|VITE_AUTH_USER_HASH|VITE_AUTH_SALT" dist/; then
+            echo "พบชื่อตัวแปรลับหลงเหลืออยู่ในไฟล์ build"
+            exit 1
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

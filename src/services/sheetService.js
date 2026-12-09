@@ -3,6 +3,7 @@
  * ข้อมูลที่ดึงมามีอายุจำกัด 60 นาที และถูกล้างออกทันทีเมื่อหมดอายุ ออกจากระบบ หรือปิดแท็บ
  */
 
+import { getActiveSession } from '../utils/authCrypto.js';
 import { normalizeAllData } from '../utils/dataNormalizer.js';
 import { formatThaiDateTime, getBangkokNowIso } from '../utils/thaiTime.js';
 
@@ -11,9 +12,7 @@ const LEGACY_LOCAL_CACHE_KEY = 'nkp_pcu_cached_data_v1';
 export const DATA_CACHE_TTL_MS = 60 * 60 * 1000; // 60 นาที
 
 export function isLiveSyncConfigured() {
-  const url = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
-  const key = String(import.meta.env.VITE_APPS_SCRIPT_API_KEY || '').trim();
-  return Boolean(url && key);
+  return Boolean(String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim());
 }
 
 export function createEmptyDataset() {
@@ -94,9 +93,8 @@ export function loadInitialDataset() {
 
 export async function fetchAndStoreLiveDataset() {
   const url = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
-  const apiKey = String(import.meta.env.VITE_APPS_SCRIPT_API_KEY || '').trim();
 
-  if (!url || !apiKey) {
+  if (!url) {
     return {
       ok: false,
       notConfigured: true,
@@ -105,12 +103,21 @@ export async function fetchAndStoreLiveDataset() {
     };
   }
 
+  const session = getActiveSession();
+  if (!session || !session.token) {
+    return {
+      ok: false,
+      sessionExpired: true,
+      message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่',
+    };
+  }
+
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
     },
-    body: JSON.stringify({ apiKey }),
+    body: JSON.stringify({ action: 'data', token: session.token }),
   });
 
   if (!response.ok) {
@@ -119,6 +126,13 @@ export async function fetchAndStoreLiveDataset() {
 
   const payload = await response.json();
   if (!payload || !payload.ok) {
+    if (payload && payload.error === 'unauthorized') {
+      return {
+        ok: false,
+        sessionExpired: true,
+        message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่',
+      };
+    }
     throw new Error(payload?.error || 'การตรวจสอบสิทธิ์ดึงข้อมูลไม่สำเร็จ');
   }
 

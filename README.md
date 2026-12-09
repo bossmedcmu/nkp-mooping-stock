@@ -10,9 +10,12 @@ Interactive Analytics Dashboard สำหรับติดตามและป
 
 1. เข้าสู่บัญชี Google ที่เป็นเจ้าของไฟล์ Google Sheets ทั้ง 2 ไฟล์ แล้วเปิด [Google Apps Script](https://script.google.com)
 2. สร้างโปรเจกต์ใหม่ แล้วคัดลอกโค้ดทั้งหมดจาก [`apps-script/Code.gs`](apps-script/Code.gs) ไปวางแทนที่โค้ดเดิม
-3. ไปที่ **Project Settings (รูปเฟือง)** → **Script Properties** → กด **Add script property**:
-   - **Property:** `APPS_SCRIPT_API_KEY`
-   - **Value:** กำหนดรหัสลับที่คาดเดายาก (เช่น สร้างตัวอักษรสุ่ม 32 ตัวขึ้นไป)
+3. ไปที่ **Project Settings (รูปเฟือง)** → **Script Properties** → เพิ่มค่าต่อไปนี้:
+   - `AUTH_SALT` : ข้อความสุ่มยาว 32 ตัวขึ้นไป (ใช้ผสมกับรหัสผ่านก่อนแฮช)
+   - `AUTH_ITERATIONS` : จำนวนรอบแฮช (เริ่มที่ `5000`)
+   - `SETUP_USERNAME` / `SETUP_PASSWORD` : ใส่ชั่วคราวเพื่อสร้างค่าแฮช
+   - รันฟังก์ชัน `buildSetupHashes` ใน Apps Script หนึ่งครั้ง แล้วนำผลไปใส่ `APP_USERNAME_HASH` และ `APP_PASSWORD_HASH`
+   - ลบ `SETUP_USERNAME` และ `SETUP_PASSWORD` ออกหลังตั้งค่าเสร็จ (ฟังก์ชันลบ `SETUP_PASSWORD` ให้อัตโนมัติ)
 4. กด **Deploy** → **New deployment** → เลือกประเภท **Web app**:
    - **Execute as:** `Me`
    - **Who has access:** `Anyone`
@@ -26,15 +29,14 @@ Interactive Analytics Dashboard สำหรับติดตามและป
 
 ## 2. การตั้งค่า Username / Password และขึ้นระบบ GitHub Pages (Public Repo)
 
-เพื่อความปลอดภัยเมื่อใช้ Public Repository **ห้ามใส่รหัสผ่านลงในโค้ด** ให้ตั้งค่าผ่าน GitHub Repository Settings เท่านั้น:
+เพื่อความปลอดภัยเมื่อใช้ Public Repository **ห้ามใส่รหัสผ่านลงในโค้ด** และไฟล์ที่ deploy ขึ้น Pages จะไม่เก็บรหัสหรือคีย์ใด ๆ ไว้เลย:
 
 1. เปิด Repository บน GitHub → ไปที่ **Settings** → **Pages** → เลือก Source เป็น **GitHub Actions**
-2. ไปที่ **Settings** → **Secrets and variables** → **Actions** → กด **New repository secret** เพื่อเพิ่มค่าทั้ง 4 รายการ:
-   - `APP_USERNAME` : ชื่อผู้ใช้สำหรับเข้าสู่ระบบหน้าเว็บ
-   - `APP_PASSWORD` : รหัสผ่านสำหรับเข้าสู่ระบบหน้าเว็บ
+2. ไปที่ **Settings** → **Secrets and variables** → **Actions** → เพิ่ม secret **เพียง 1 รายการ**:
    - `APPS_SCRIPT_URL` : Web App URL ที่ได้จาก Google Apps Script
-   - `APPS_SCRIPT_API_KEY` : รหัสลับที่ตั้งไว้ใน Script Properties ของ Apps Script
-3. เมื่อ push โค้ดขึ้นสาขา `main` (หรือกด **Run workflow** ในแท็บ Actions) ระบบจะนำ `APP_USERNAME` และ `APP_PASSWORD` มาแปลงเป็น **Salted SHA-256 Hash** ระหว่าง Build โดยไม่มีรหัสผ่านจริงหลุดเข้าไปในไฟล์ Build หรือซอร์สโค้ด
+3. ชื่อผู้ใช้และรหัสผ่านเก็บเป็นค่าแฮชใน **Script Properties ของ Apps Script** (ไม่อยู่บน GitHub) ตามข้อ 1 — แนะนำรหัสผ่านสุ่มยาว 24 ตัวขึ้นไป เพราะตรวจรหัสได้ไม่เกิน 5 ครั้งต่อชั่วโมง
+4. เมื่อ push ขึ้นสาขา `main` ระบบจะ build แล้วตรวจว่าไม่มีชื่อตัวแปรลับหลงเหลือในไฟล์ที่ deploy ก่อนอัปโหลด
+5. token ที่ได้จากการเข้าสู่ระบบมีอายุ 60 นาทีเท่ากับข้อมูลชั่วคราวบนหน้าเว็บ เมื่อหมดอายุต้องเข้าสู่ระบบใหม่
 
 ---
 

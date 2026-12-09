@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AboutSection from './components/AboutSection.jsx';
 import ChartsSection from './components/ChartsSection.jsx';
+import AdvancedAnalyticsPanels from './components/AdvancedAnalyticsPanels.jsx';
+import CoverageSection from './components/CoverageSection.jsx';
 import DeepAnalyticsSection from './components/DeepAnalyticsSection.jsx';
 import FilterBar from './components/FilterBar.jsx';
 import InsightsSection from './components/InsightsSection.jsx';
@@ -73,6 +75,7 @@ export default function App() {
 
   const initialSyncTriggeredRef = useRef(false);
   const syncRequestSeqRef = useRef(0);
+  const userPickedFiscalYearRef = useRef(false);
 
   const bangkokDayIndex = useMemo(() => getBangkokDayOfWeek(new Date()), []);
   const todayThemeInfo = DAILY_THEMES[bangkokDayIndex] || DAILY_THEMES[2];
@@ -81,6 +84,18 @@ export default function App() {
     () => extractFiscalYears(dataset.allRecords),
     [dataset.allRecords]
   );
+
+  // ค่าเริ่มต้นคือปีงบประมาณล่าสุด (ไม่ทับค่าที่ผู้ใช้เลือกเอง) — extractFiscalYears เรียงจากใหม่ไปเก่า
+  useEffect(() => {
+    if (userPickedFiscalYearRef.current || fiscalYears.length === 0) return;
+    const latest = String(fiscalYears[0]);
+    setSelectedFiscalYear((prev) => (prev === latest ? prev : latest));
+  }, [fiscalYears]);
+
+  function handleChangeFiscalYear(value) {
+    userPickedFiscalYearRef.current = true;
+    setSelectedFiscalYear(value);
+  }
 
   const serviceModes = useMemo(
     () => extractServiceModes(dataset.allRecords),
@@ -172,6 +187,11 @@ export default function App() {
           type: 'success',
           text: `ดึงข้อมูลล่าสุดเรียบร้อยแล้ว (${res.dataset.lastUpdatedLabel}) — ข้อมูลชั่วคราวจะถูกล้างอัตโนมัติใน 60 นาที`,
         });
+      } else if (res.sessionExpired) {
+        clearSession();
+        setDataset(createEmptyDataset());
+        setSession(null);
+        return;
       } else if (res.notConfigured) {
         setSyncNotice({
           type: 'warning',
@@ -329,7 +349,7 @@ export default function App() {
         username={session.username}
         fiscalYears={fiscalYears}
         selectedFiscalYear={selectedFiscalYear}
-        onChangeFiscalYear={setSelectedFiscalYear}
+        onChangeFiscalYear={handleChangeFiscalYear}
         datasetMode={datasetMode}
         onChangeDatasetMode={setDatasetMode}
         lastUpdatedLabel={dataset.lastUpdatedLabel}
@@ -394,6 +414,16 @@ export default function App() {
               >
                 <i className="bi bi-hospital-fill me-1 me-md-2" />
                 ราย รพ.สต. ({analytics.byUnit.length})
+              </button>
+            </li>
+            <li className="nav-item">
+              <button
+                type="button"
+                className={`nav-link ${activeTab === 'coverage' ? 'active' : ''}`}
+                onClick={() => handleNavigateTab('coverage')}
+              >
+                <i className="bi bi-calendar2-check me-1 me-md-2" />
+                ความครบถ้วน/ค้างส่ง
               </button>
             </li>
             <li className="nav-item">
@@ -501,12 +531,17 @@ export default function App() {
             )}
 
             {activeTab === 'deep' && (
-              <DeepAnalyticsSection
-                analytics={analytics}
-                colorMode={colorMode}
-                onSelectUnit={handleSelectUnitFromAnywhere}
-              />
+              <>
+                <DeepAnalyticsSection
+                  analytics={analytics}
+                  colorMode={colorMode}
+                  onSelectUnit={handleSelectUnitFromAnywhere}
+                />
+                <AdvancedAnalyticsPanels analytics={analytics} />
+              </>
             )}
+
+            {activeTab === 'coverage' && <CoverageSection analytics={analytics} />}
 
             {activeTab === 'units' && (
               <UnitReportSection

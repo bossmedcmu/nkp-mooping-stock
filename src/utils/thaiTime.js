@@ -104,6 +104,19 @@ export function getBangkokNowIso() {
   return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}+07:00`;
 }
 
+/** ช่วงปี ค.ศ. ที่ถือว่าเป็นข้อมูลจริง — ปีนอกช่วงนี้คือพิมพ์ผิด ไม่ใช่ข้อมูล */
+const PLAUSIBLE_CE_MIN = 2000;
+const PLAUSIBLE_CE_MAX = 2100;
+
+/**
+ * ปี พ.ศ. 4 หลัก (> 2400) แปลงเป็น ค.ศ. เพื่อคำนวณมาตรฐานเดียว
+ * คืน null เมื่อแปลงแล้วยังอยู่นอกช่วงที่สมเหตุสมผล
+ */
+function toPlausibleCeYear(rawYear) {
+  const year = rawYear > 2400 ? rawYear - 543 : rawYear;
+  return year >= PLAUSIBLE_CE_MIN && year <= PLAUSIBLE_CE_MAX ? year : null;
+}
+
 /**
  * แปลงสตริงวันที่ (YYYY-MM-DD หรือ YYYY-MM-DD HH:mm:ss) เป็น { year, month, day }
  */
@@ -112,12 +125,10 @@ export function parseDateString(dateStr) {
   const raw = String(dateStr).trim();
   const match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (match) {
-    let year = Number(match[1]);
+    const year = toPlausibleCeYear(Number(match[1]));
     const month = Number(match[2]);
     const day = Number(match[3]);
-    // กรณีผู้ใช้เผลอกรอกปี พ.ศ. 4 หลัก (> 2400) แปลงเป็น ค.ศ. เพื่อคำนวณมาตรฐานเดียว
-    if (year > 2400) year -= 543;
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (year !== null && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return { year, month, day };
     }
   }
@@ -126,9 +137,8 @@ export function parseDateString(dateStr) {
   if (slashMatch) {
     const day = Number(slashMatch[1]);
     const month = Number(slashMatch[2]);
-    let year = Number(slashMatch[3]);
-    if (year > 2400) year -= 543;
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    const year = toPlausibleCeYear(Number(slashMatch[3]));
+    if (year !== null && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return { year, month, day };
     }
   }

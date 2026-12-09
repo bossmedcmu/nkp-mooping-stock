@@ -5,40 +5,18 @@
 
 const SESSION_KEY = 'nkp_pcu_auth_session_v1';
 const ATTEMPT_KEY = 'nkp_pcu_auth_attempts_v1';
+// ที่อยู่บริการตรวจรหัส (ตรวจฝั่งเซิร์ฟเวอร์เท่านั้น) — ไม่เก็บคีย์หรือแฮชใดไว้ในไฟล์ที่ส่งให้เบราว์เซอร์
+const AUTH_ENDPOINT = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 ชั่วโมง
 const MAX_ATTEMPTS = 5;
 const COOLDOWN_MS = 30 * 1000; // 30 วินาที
 
-async function sha256Hex(text) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function timingSafeHexEqual(a, b) {
-  if (!a || !b || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
 export function isAuthConfigured() {
-  const salt = import.meta.env.VITE_AUTH_SALT;
-  const userHash = import.meta.env.VITE_AUTH_USER_HASH;
-  const passHash = import.meta.env.VITE_AUTH_PASS_HASH;
-  if (salt && userHash && passHash) return true;
-  return Boolean(import.meta.env.DEV);
+  return Boolean(AUTH_ENDPOINT);
 }
 
 export function isDevFallbackMode() {
-  const salt = import.meta.env.VITE_AUTH_SALT;
-  const userHash = import.meta.env.VITE_AUTH_USER_HASH;
-  const passHash = import.meta.env.VITE_AUTH_PASS_HASH;
-  return Boolean(import.meta.env.DEV && (!salt || !userHash || !passHash));
+  return false;
 }
 
 export function getRateLimitStatus() {
@@ -103,42 +81,49 @@ export async function verifyCredentials(usernameInput, passwordInput) {
     return { ok: false, reason: 'empty', message: 'กรุณากรอกชื่อผู้ใช้และรหัสผ่านให้ครบถ้วน' };
   }
 
-  let salt = import.meta.env.VITE_AUTH_SALT || '';
-  let expectedUserHash = import.meta.env.VITE_AUTH_USER_HASH || '';
-  let expectedPassHash = import.meta.env.VITE_AUTH_PASS_HASH || '';
-
-  if (!salt || !expectedUserHash || !expectedPassHash) {
-    if (import.meta.env.DEV) {
-      // โหมดพัฒนาบนเครื่องท้องถิ่นเท่านั้น (ไม่ทำงานใน Production)
-      salt = 'local-dev-preview-salt';
-      expectedUserHash = await sha256Hex(`${salt}:admin`);
-      expectedPassHash = await sha256Hex(`${salt}:1234`);
-    } else {
-      return {
-        ok: false,
-        reason: 'unconfigured',
-        message: 'ยังไม่ได้ตั้งค่าบัญชีผู้ใช้งานในระบบ กรุณาติดต่อผู้ดูแลระบบ',
-      };
-    }
+  if (!AUTH_ENDPOINT) {
+    return {
+      ok: false,
+      reason: 'unconfigured',
+      message: 'ระบบยังไม่ได้เชื่อมต่อบริการเข้าสู่ระบบ กรุณาติดต่อผู้ดูแลระบบ',
+    };
   }
 
-  const inputUserHash = await sha256Hex(`${salt}:${normalizedUser}`);
-  const inputPassHash = await sha256Hex(`${salt}:${password}`);
+  let payload = null;
+  try {
+    const response = await fetch(AUTH_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'login', username: normalizedUser, password }),
+    });
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    payload = await response.json();
+  } catch {
+    return {
+      ok: false,
+      reason: 'network',
+      message: 'เชื่อมต่อบริการเข้าสู่ระบบไม่ได้ กรุณาลองใหม่อีกครั้ง',
+    };
+  }
 
-  const userMatch = timingSafeHexEqual(inputUserHash, expectedUserHash);
-  const passMatch = timingSafeHexEqual(inputPassHash, expectedPassHash);
-
-  if (!userMatch || !passMatch) {
-    recordFailedAttempt();
-    const afterRate = getRateLimitStatus();
-    if (afterRate.locked) {
+  if (!payload || !payload.ok) {
+    if (payload && payload.error === 'locked') {
+      const seconds = Number(payload.retryAfterSeconds || 0);
       return {
         ok: false,
         reason: 'locked',
-        remainingSeconds: afterRate.remainingSeconds,
-        message: `ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง กรุณารอ ${afterRate.remainingSeconds} วินาที`,
+        remainingSeconds: seconds,
+        message: `กรอกรหัสผิดเกินกำหนด กรุณารอ ${Math.max(1, Math.ceil(seconds / 60))} นาที`,
       };
     }
+    if (payload && payload.error === 'unconfigured') {
+      return {
+        ok: false,
+        reason: 'unconfigured',
+        message: 'ระบบยังไม่ได้ตั้งค่าบัญชีผู้ใช้งาน กรุณาติดต่อผู้ดูแลระบบ',
+      };
+    }
+    recordFailedAttempt();
     return {
       ok: false,
       reason: 'invalid',
@@ -148,9 +133,10 @@ export async function verifyCredentials(usernameInput, passwordInput) {
 
   resetFailedAttempts();
   const session = {
-    username: String(usernameInput).trim(),
+    username: normalizedUser,
+    token: payload.token,
     loggedInAt: Date.now(),
-    expiresAt: Date.now() + SESSION_TTL_MS,
+    expiresAt: Number(payload.expiresAt) || Date.now() + SESSION_TTL_MS,
   };
   try {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));

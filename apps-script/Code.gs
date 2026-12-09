@@ -3,11 +3,16 @@
  * 1. รายการสนับสนุนส่งสิ่งส่งตรวจทางห้องปฏิบัติการ (Lab Support)
  * 2. ทะเบียนเบิกยาที่ไม่มีใช้ใน รพ.สต. (Drug Support)
  *
- * วิธีตั้งค่า:
- * 1. นำโค้ดนี้ไปวางใน Google Apps Script (https://script.google.com)
- * 2. ไปที่ Project Settings -> Script Properties เพิ่ม property ชื่อ APPS_SCRIPT_API_KEY (กำหนดรหัสลับยาวๆ เอง)
- * 3. กด Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone
- * 4. นำ Web App URL และ API Key ไปใส่ใน GitHub Secrets: APPS_SCRIPT_URL และ APPS_SCRIPT_API_KEY
+ * การยืนยันตัวตน: ผู้ใช้ส่งชื่อผู้ใช้/รหัสผ่านมาที่ action=login
+ * ระบบตรวจกับค่าแฮชที่เก็บใน Script Properties แล้วออก token อายุ 60 นาที
+ * การดึงข้อมูล (action=data) ต้องมี token ที่ยังไม่หมดอายุเท่านั้น
+ *
+ * วิธีตั้งค่า Script Properties:
+ * - AUTH_SALT          : ข้อความสุ่มยาว 32 ตัวขึ้นไป
+ * - AUTH_ITERATIONS    : จำนวนรอบแฮช (เริ่มที่ 5000 ปรับได้ตามเวลาที่วัดได้)
+ * - APP_USERNAME_HASH  : แฮชของ "<salt>:<ชื่อผู้ใช้ตัวพิมพ์เล็ก>"
+ * - APP_PASSWORD_HASH  : แฮชของ "<salt>:<รหัสผ่าน>"
+ * ค่าแฮชสร้างได้จากฟังก์ชัน buildSetupHashes() ด้านล่าง (รันใน Apps Script แล้วคัดลอกผล)
  */
 
 const FISCAL_YEAR_SOURCES = [
@@ -32,59 +37,149 @@ const FISCAL_YEAR_SOURCES = [
   // },
 ];
 
+const TOKEN_TTL_SECONDS = 60 * 60;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_SECONDS = 60 * 60;
+const DEFAULT_ITERATIONS = 5000;
+
 function doPost(e) {
+  let payload;
   try {
-    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
-    const payload = JSON.parse(rawBody);
-    const expectedKey = PropertiesService.getScriptProperties().getProperty('APPS_SCRIPT_API_KEY') || '';
-
-    if (!expectedKey || !payload || payload.apiKey !== expectedKey) {
-      return jsonResponse({ ok: false, error: 'Unauthorized request' });
-    }
-
-    const labRows = [];
-    const drugRows = [];
-    const sources = [];
-
-    FISCAL_YEAR_SOURCES.forEach(function (src) {
-      const labResult = src.lab ? readSheetByGid(src.lab.spreadsheetId, src.lab.gid, src.fiscalYearHint) : [];
-      const drugResult = src.drug ? readSheetByGid(src.drug.spreadsheetId, src.drug.gid, src.fiscalYearHint) : [];
-
-      labResult.forEach(function (r) {
-        labRows.push(r);
-      });
-      drugResult.forEach(function (r) {
-        drugRows.push(r);
-      });
-
-      sources.push({
-        label: src.label,
-        labCount: labResult.length,
-        drugCount: drugResult.length,
-      });
-    });
-
-    const fetchedAt = Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss'+07:00'");
-
-    return jsonResponse({
-      ok: true,
-      fetchedAt: fetchedAt,
-      sources: sources,
-      labRows: labRows,
-      drugRows: drugRows,
-    });
+    payload = parsePayload(e);
   } catch (err) {
-    return jsonResponse({
-      ok: false,
-      error: err && err.message ? err.message : 'Unexpected server error',
-    });
+    return jsonResponse({ ok: false, error: 'bad-request' });
+  }
+
+  const action = String(payload.action || '');
+  try {
+    if (action === 'login') return handleLogin(payload);
+    if (action === 'data') return handleDataRequest(payload);
+    return jsonResponse({ ok: false, error: 'unknown-action' });
+  } catch (err) {
+    // ไม่คาย stack หรือรายละเอียดระบบออกไปฝั่งผู้ใช้
+    return jsonResponse({ ok: false, error: 'server-error' });
   }
 }
 
 function doGet() {
+  return jsonResponse({ ok: true, status: 'Primary Care Support API ready' });
+}
+
+function parsePayload(e) {
+  const raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+  const parsed = JSON.parse(raw);
+  return parsed && typeof parsed === 'object' ? parsed : {};
+}
+
+function handleLogin(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(10000);
+  try {
+    const lockedUntil = Number(props.getProperty('AUTH_LOCKED_UNTIL') || 0);
+    if (lockedUntil > Date.now()) {
+      return jsonResponse({
+        ok: false,
+        error: 'locked',
+        retryAfterSeconds: Math.ceil((lockedUntil - Date.now()) / 1000),
+      });
+    }
+
+    const username = String(payload.username || '').trim().toLowerCase();
+    const password = String(payload.password || '');
+    if (!username || !password) {
+      return jsonResponse({ ok: false, error: 'invalid' });
+    }
+
+    const salt = props.getProperty('AUTH_SALT') || '';
+    const expectedUser = props.getProperty('APP_USERNAME_HASH') || '';
+    const expectedPass = props.getProperty('APP_PASSWORD_HASH') || '';
+    if (!salt || !expectedUser || !expectedPass) {
+      return jsonResponse({ ok: false, error: 'unconfigured' });
+    }
+
+    const iterations = Number(props.getProperty('AUTH_ITERATIONS') || DEFAULT_ITERATIONS);
+    const userOk = constantTimeEqual(hashWithIterations(salt + ':' + username, iterations), expectedUser);
+    const passOk = constantTimeEqual(hashWithIterations(salt + ':' + password, iterations), expectedPass);
+
+    if (!userOk || !passOk) {
+      const fails = Number(props.getProperty('AUTH_FAIL_COUNT') || 0) + 1;
+      if (fails >= MAX_FAILED_ATTEMPTS) {
+        props.setProperty('AUTH_LOCKED_UNTIL', String(Date.now() + LOCK_SECONDS * 1000));
+        props.setProperty('AUTH_FAIL_COUNT', '0');
+        return jsonResponse({ ok: false, error: 'locked', retryAfterSeconds: LOCK_SECONDS });
+      }
+      props.setProperty('AUTH_FAIL_COUNT', String(fails));
+      return jsonResponse({ ok: false, error: 'invalid' });
+    }
+
+    props.setProperty('AUTH_FAIL_COUNT', '0');
+    props.deleteProperty('AUTH_LOCKED_UNTIL');
+
+    const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    CacheService.getScriptCache().put('tok:' + token, username, TOKEN_TTL_SECONDS);
+
+    return jsonResponse({
+      ok: true,
+      token: token,
+      expiresAt: Date.now() + TOKEN_TTL_SECONDS * 1000,
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleDataRequest(payload) {
+  const token = String(payload.token || '');
+  if (!token) return jsonResponse({ ok: false, error: 'unauthorized' });
+
+  const owner = CacheService.getScriptCache().get('tok:' + token);
+  if (!owner) return jsonResponse({ ok: false, error: 'unauthorized' });
+
+  const labRows = [];
+  const drugRows = [];
+  const sources = [];
+
+  FISCAL_YEAR_SOURCES.forEach(function (src) {
+    const sourceMeta = { label: src.label, labCount: 0, drugCount: 0 };
+
+    try {
+      const labResult = src.lab
+        ? readSheetByGid(src.lab.spreadsheetId, src.lab.gid, src.fiscalYearHint)
+        : [];
+      labResult.forEach(function (r) {
+        labRows.push(r);
+      });
+      sourceMeta.labCount = labResult.length;
+    } catch (err) {
+      sourceMeta.labError = String(err && err.message ? err.message : 'read-error');
+    }
+
+    try {
+      const drugResult = src.drug
+        ? readSheetByGid(src.drug.spreadsheetId, src.drug.gid, src.fiscalYearHint)
+        : [];
+      drugResult.forEach(function (r) {
+        drugRows.push(r);
+      });
+      sourceMeta.drugCount = drugResult.length;
+    } catch (err) {
+      sourceMeta.drugError = String(err && err.message ? err.message : 'read-error');
+    }
+
+    sources.push(sourceMeta);
+  });
+
+  const fetchedAt = Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss'+07:00'");
+
   return jsonResponse({
     ok: true,
-    status: 'Primary Care Support API ready (use POST with apiKey)',
+    tokenExpiresInSeconds: TOKEN_TTL_SECONDS,
+    fetchedAt: fetchedAt,
+    sources: sources,
+    labRows: labRows,
+    drugRows: drugRows,
   });
 }
 
@@ -100,10 +195,11 @@ function readSheetByGid(spreadsheetId, targetGid, fiscalYearHint) {
       break;
     }
   }
-  if (!targetSheet && sheets.length > 0) {
-    targetSheet = sheets[0];
+
+  // ไม่เดาชีทแรกแทน เพราะจะทำให้ได้ข้อมูลผิดโดยไม่มีใครรู้
+  if (!targetSheet) {
+    throw new Error('sheet-not-found:gid=' + targetGid);
   }
-  if (!targetSheet) return [];
 
   const values = targetSheet.getDataRange().getValues();
   if (!values || values.length < 2) return [];
@@ -138,6 +234,49 @@ function readSheetByGid(spreadsheetId, targetGid, fiscalYearHint) {
     rows.push(obj);
   }
   return rows;
+}
+
+function hashWithIterations(text, iterations) {
+  let bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    text,
+    Utilities.Charset.UTF_8
+  );
+  for (let i = 1; i < iterations; i++) {
+    bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
+  }
+  return bytes
+    .map(function (b) {
+      return ('0' + (b & 0xff).toString(16)).slice(-2);
+    })
+    .join('');
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * ใช้ครั้งเดียวตอนตั้งค่า: ใส่นามแฝงใน SHEET_USERNAME / SHEET_PASSWORD แล้วรันฟังก์ชันนี้ใน Apps Script
+ * นำผลไปวางใน Script Properties (ห้ามเก็บรหัสผ่านจริงไว้ในโค้ดหรือในแชท)
+ */
+function buildSetupHashes() {
+  const props = PropertiesService.getScriptProperties();
+  const salt = props.getProperty('AUTH_SALT');
+  const iterations = Number(props.getProperty('AUTH_ITERATIONS') || DEFAULT_ITERATIONS);
+  const username = String(props.getProperty('SETUP_USERNAME') || '').trim().toLowerCase();
+  const password = String(props.getProperty('SETUP_PASSWORD') || '');
+  if (!salt || !username || !password) {
+    throw new Error('ต้องตั้ง AUTH_SALT / SETUP_USERNAME / SETUP_PASSWORD ก่อน');
+  }
+  Logger.log('APP_USERNAME_HASH=' + hashWithIterations(salt + ':' + username, iterations));
+  Logger.log('APP_PASSWORD_HASH=' + hashWithIterations(salt + ':' + password, iterations));
+  props.deleteProperty('SETUP_PASSWORD');
 }
 
 function jsonResponse(data) {

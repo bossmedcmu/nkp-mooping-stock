@@ -1,0 +1,461 @@
+import React from 'react';
+import { ENTITLEMENT_FIELDS } from '../utils/dataNormalizer.js';
+import { formatThaiDate, getThaiMonthLabel } from '../utils/thaiTime.js';
+
+const nf = (n) => Number(n || 0).toLocaleString('th-TH');
+
+function SectionCard({ icon, title, subtitle, children }) {
+  return (
+    <div className="pastel-card p-3 p-md-4 mb-3">
+      <div className="d-flex align-items-start gap-2 mb-3">
+        <i className={`bi ${icon} text-accent fs-5`} />
+        <div>
+          <h3 className="h6 fw-bold mb-0">{title}</h3>
+          {subtitle && <div className="small text-muted-theme">{subtitle}</div>}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function EmptyNote({ children }) {
+  return (
+    <div
+      className="small text-muted-theme p-3 rounded-4"
+      style={{ background: 'var(--bg-surface-soft)', border: '1px dashed var(--border-soft)' }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PrescriberPanel({ mix }) {
+  if (!mix || mix.trackedFrom === null) {
+    return (
+      <SectionCard
+        icon="bi-person-badge"
+        title="ผู้สั่งยา: แพทย์ Staff เทียบแพทย์ รพ.สต."
+        subtitle="สรุปจากคำถามผู้สั่งยาในแบบฟอร์มเบิกยา"
+      >
+        <EmptyNote>
+          ยังไม่มีข้อมูลผู้สั่งยาในรอบที่เลือก — เมื่อมีผู้กรอกคำถามนี้ ระบบจะเริ่มสรุปให้อัตโนมัติ
+        </EmptyNote>
+      </SectionCard>
+    );
+  }
+
+  return (
+    <SectionCard
+      icon="bi-person-badge"
+      title="ผู้สั่งยา: แพทย์ Staff เทียบแพทย์ รพ.สต."
+      subtitle={`เริ่มเก็บข้อมูลวันที่ ${formatThaiDate(mix.trackedFrom)} · นับได้ ${nf(mix.trackedRows)} ครั้ง`}
+    >
+      {!mix.reliable && (
+        <div className="alert alert-warning rounded-4 small py-2 mb-3">
+          ข้อมูลยังไม่พอสรุปเป็นภาพรวม (ต้องมีอย่างน้อย {mix.reliableAt} ครั้ง) — ตัวเลขด้านล่างคือข้อมูลเท่าที่มี
+        </div>
+      )}
+
+      <div className="row g-2 mb-3">
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">แพทย์ Staff สั่ง</div>
+            <div className="fs-5 fw-bold text-accent">{nf(mix.staffRows)}</div>
+            <div className="small text-muted-theme">{mix.staffPct}% ของที่ระบุได้</div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">แพทย์ รพ.สต. สั่ง</div>
+            <div className="fs-5 fw-bold">{nf(mix.pcuRows)}</div>
+            <div className="small text-muted-theme">ช่องผู้สั่งว่าง</div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">ค่าอื่นที่พบ</div>
+            <div className="fs-5 fw-bold">{nf(mix.otherRows)}</div>
+            <div className="small text-muted-theme">
+              {mix.otherValues.length ? mix.otherValues.join(', ') : 'ไม่มี'}
+            </div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">ก่อนเริ่มเก็บ (ไม่นับ)</div>
+            <div className="fs-5 fw-bold">{nf(mix.unknownRows)}</div>
+            <div className="small text-muted-theme">ยังไม่มีคำถามนี้</div>
+          </div>
+        </div>
+      </div>
+
+      {mix.byUnit.length > 0 && (
+        <div className="table-responsive">
+          <table className="table table-sm table-pastel align-middle mb-0">
+            <thead>
+              <tr>
+                <th>หน่วยบริการ</th>
+                <th className="text-end">ครั้งที่ระบุได้</th>
+                <th className="text-end">แพทย์ Staff</th>
+                <th className="text-end">สัดส่วน</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mix.byUnit.map((u) => (
+                <tr key={u.unitName}>
+                  <td>{u.unitName}</td>
+                  <td className="text-end">{nf(u.trackedRows)}</td>
+                  <td className="text-end">{nf(u.staffRows)}</td>
+                  <td className="text-end">{u.staffPct}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function YoyPanel({ yoy }) {
+  const hasPrev = yoy.previousFiscalYear !== null;
+  return (
+    <SectionCard
+      icon="bi-arrow-left-right"
+      title="เทียบปีงบประมาณเดียวกัน"
+      subtitle={
+        hasPrev
+          ? `${yoy.samePeriod.currentLabel} เทียบ ${yoy.samePeriod.prevLabel} ในช่วงเดือนเดียวกัน`
+          : 'ยังไม่มีข้อมูลปีงบประมาณก่อนหน้าพอจะเทียบ'
+      }
+    >
+      {!hasPrev ? (
+        <EmptyNote>ข้อมูลในระบบมีเพียงปีงบประมาณเดียว จึงยังเทียบข้ามปีไม่ได้</EmptyNote>
+      ) : (
+        <>
+          <div className="row g-2 mb-3">
+            <div className="col-6 col-lg-4">
+              <div className="p-3 rounded-4" style={{ background: 'var(--bg-surface-soft)' }}>
+                <div className="small text-muted-theme">{yoy.samePeriod.currentLabel}</div>
+                <div className="fs-5 fw-bold">{nf(yoy.samePeriod.currentPatients)}</div>
+              </div>
+            </div>
+            <div className="col-6 col-lg-4">
+              <div className="p-3 rounded-4" style={{ background: 'var(--bg-surface-soft)' }}>
+                <div className="small text-muted-theme">{yoy.samePeriod.prevLabel}</div>
+                <div className="fs-5 fw-bold">{nf(yoy.samePeriod.prevPatients)}</div>
+              </div>
+            </div>
+            <div className="col-12 col-lg-4">
+              <div className="p-3 rounded-4" style={{ background: 'var(--bg-surface-soft)' }}>
+                <div className="small text-muted-theme">เปลี่ยนแปลง</div>
+                <div className={`fs-5 fw-bold ${(yoy.samePeriod.pct || 0) >= 0 ? 'text-success' : 'text-danger'}`}>
+                  {yoy.samePeriod.pct === null ? '-' : `${yoy.samePeriod.pct > 0 ? '+' : ''}${yoy.samePeriod.pct}%`}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="table-responsive">
+            <table className="table table-sm table-pastel align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>เดือน (ปีงบ)</th>
+                  <th className="text-end">ปีนี้</th>
+                  <th className="text-end">ปีก่อน</th>
+                  <th className="text-end">ต่าง</th>
+                </tr>
+              </thead>
+              <tbody>
+                {yoy.byMonth.map((m) => (
+                  <tr key={m.monthKey}>
+                    <td>{getThaiMonthLabel(m.monthNum, true)}</td>
+                    <td className="text-end">{nf(m.currentPatients)}</td>
+                    <td className="text-end">{m.prevPatients === null ? '-' : nf(m.prevPatients)}</td>
+                    <td className={`text-end ${(m.diff || 0) >= 0 ? 'text-success' : 'text-danger'}`}>
+                      {m.diff === null ? '-' : nf(m.diff)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </SectionCard>
+  );
+}
+
+function ForecastPanel({ forecast }) {
+  return (
+    <SectionCard
+      icon="bi-graph-up-arrow"
+      title="คาดการณ์สิ้นปีงบประมาณ"
+      subtitle={`จาก ${forecast.monthsElapsed} เดือนที่มีข้อมูล · เหลือ ${forecast.remainingMonths} เดือน`}
+    >
+      <div className="row g-2">
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">ถึงวันนี้</div>
+            <div className="fs-5 fw-bold">{nf(forecast.patientsToDate)}</div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">คาดการณ์ (เฉลี่ยทั้งปี)</div>
+            <div className="fs-5 fw-bold text-accent">{nf(forecast.runRateTotal)}</div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">คาดการณ์ (ให้น้ำหนักเดือนล่าสุด)</div>
+            <div className="fs-5 fw-bold">{nf(forecast.ewmaTotal)}</div>
+          </div>
+        </div>
+        <div className="col-6 col-lg-3">
+          <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="small text-muted-theme">แยกงาน</div>
+            <div className="small">
+              Lab {nf(forecast.byDataset.lab.patientsToDate)} · ยา {nf(forecast.byDataset.drug.patientsToDate)}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="small text-muted-theme mt-2">
+        เป็นการประมาณจากอัตราที่ผ่านมาในปีนี้ ไม่ใช่เป้าหมายที่ถูกกำหนดไว้
+      </div>
+    </SectionCard>
+  );
+}
+
+function EntitlementProfilePanel({ profile }) {
+  return (
+    <SectionCard
+      icon="bi-diagram-3"
+      title="โปรไฟล์สิทธิรายหน่วย เทียบค่าเฉลี่ยเครือข่าย"
+      subtitle={`คิดเฉพาะหน่วยที่มีผู้รับบริการตั้งแต่ ${profile.minPatients} รายขึ้นไป`}
+    >
+      {profile.units.length === 0 ? (
+        <EmptyNote>ยังไม่มีหน่วยบริการที่มีปริมาณมากพอจะเทียบโปรไฟล์สิทธิ</EmptyNote>
+      ) : (
+        <div className="table-responsive">
+          <table className="table table-sm table-pastel align-middle mb-0">
+            <thead>
+              <tr>
+                <th>หน่วยบริการ</th>
+                <th className="text-end">รวม (ราย)</th>
+                <th>สิทธิที่ต่างจากเครือข่ายชัดสุด</th>
+              </tr>
+            </thead>
+            <tbody>
+              {profile.units.slice(0, 12).map((u) => (
+                <tr key={u.unitName}>
+                  <td>{u.unitName}</td>
+                  <td className="text-end">{nf(u.totalPatients)}</td>
+                  <td className="small">
+                    {u.topDeviation ? (
+                      <>
+                        {u.topDeviation.label}{' '}
+                        <span className={u.topDeviation.pp > 0 ? 'text-success' : 'text-danger'}>
+                          {u.topDeviation.pp > 0 ? '+' : ''}
+                          {u.topDeviation.pp} จุด
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted-theme">ใกล้ค่าเฉลี่ยเครือข่าย</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="small text-muted-theme mt-2">
+        {ENTITLEMENT_FIELDS.map((f) => `${f.shortLabel} ${profile.networkShare[f.key]}%`).join(' · ')}
+      </div>
+    </SectionCard>
+  );
+}
+
+function UnitMixPanel({ mix }) {
+  return (
+    <SectionCard
+      icon="bi-shuffle"
+      title="การพึ่งช่องทางของแต่ละหน่วย (Lab เทียบ เบิกยา)"
+      subtitle="หน่วยที่ใช้เพียงช่องทางเดียวคือกลุ่มที่ควรตรวจว่ามีงานอีกด้านที่ยังไม่ถูกลงทะเบียนหรือไม่"
+    >
+      <div className="row g-2 mb-2">
+        <div className="col-4">
+          <div className="p-3 rounded-4 text-center" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="fs-5 fw-bold">{mix.dualChannel.length}</div>
+            <div className="small text-muted-theme">ใช้ทั้งสองช่องทาง</div>
+          </div>
+        </div>
+        <div className="col-4">
+          <div className="p-3 rounded-4 text-center" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="fs-5 fw-bold">{mix.labOnly.length}</div>
+            <div className="small text-muted-theme">มีแต่ Lab</div>
+          </div>
+        </div>
+        <div className="col-4">
+          <div className="p-3 rounded-4 text-center" style={{ background: 'var(--bg-surface-soft)' }}>
+            <div className="fs-5 fw-bold">{mix.drugOnly.length}</div>
+            <div className="small text-muted-theme">มีแต่เบิกยา</div>
+          </div>
+        </div>
+      </div>
+      {mix.labOnly.length > 0 && (
+        <div className="small mb-1">
+          <span className="text-muted-theme">มีแต่ Lab: </span>
+          {mix.labOnly.join(', ')}
+        </div>
+      )}
+      {mix.drugOnly.length > 0 && (
+        <div className="small">
+          <span className="text-muted-theme">มีแต่เบิกยา: </span>
+          {mix.drugOnly.join(', ')}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function DrugModeTrendPanel({ trend }) {
+  return (
+    <SectionCard
+      icon="bi-truck"
+      title="แนวโน้มช่องทางรับยา"
+      subtitle="สัดส่วนส่งทางไปรษณีย์เทียบรับด้วยตนเอง รายเดือน"
+    >
+      {trend.months.length === 0 ? (
+        <EmptyNote>ยังไม่มีข้อมูลการเบิกยาในรอบที่เลือก</EmptyNote>
+      ) : (
+        <div className="table-responsive">
+          <table className="table table-sm table-pastel align-middle mb-0">
+            <thead>
+              <tr>
+                <th>เดือน</th>
+                <th className="text-end">ไปรษณีย์</th>
+                <th className="text-end">รับเอง</th>
+                <th className="text-end">ไม่ระบุ</th>
+                <th className="text-end">ไปรษณีย์ %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trend.months.map((m) => (
+                <tr key={m.monthKey}>
+                  <td>{m.label}</td>
+                  <td className="text-end">{nf(m.postalSessions)}</td>
+                  <td className="text-end">{nf(m.pickupSessions)}</td>
+                  <td className="text-end">{nf(m.unspecifiedSessions)}</td>
+                  <td className="text-end fw-bold">{m.postalPct}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function QualityScorePanel({ score }) {
+  return (
+    <SectionCard
+      icon="bi-clipboard-check"
+      title="คะแนนคุณภาพข้อมูลรายหน่วย"
+      subtitle="เริ่มจาก 100 แล้วหักตามข้อบกพร่องที่ตรวจพบ (ยอดไม่ตรง ล่าช้า วันที่ผิดปกติ แถวซ้ำ ยอดขาด ความถี่ผิดปกติ)"
+    >
+      {score.units.length === 0 ? (
+        <EmptyNote>ยังไม่มีข้อมูลพอให้คิดคะแนน</EmptyNote>
+      ) : (
+        <div className="table-responsive">
+          <table className="table table-sm table-pastel align-middle mb-0">
+            <thead>
+              <tr>
+                <th>หน่วยบริการ</th>
+                <th className="text-end">คะแนน</th>
+                <th className="text-end">ยอดไม่ตรง</th>
+                <th className="text-end">ล่าช้า</th>
+                <th className="text-end">ซ้ำ</th>
+                <th className="text-end">ยอดขาด</th>
+              </tr>
+            </thead>
+            <tbody>
+              {score.units.slice(0, 15).map((u) => (
+                <tr key={u.unitName}>
+                  <td>{u.unitName}</td>
+                  <td className="text-end fw-bold">{u.score}</td>
+                  <td className="text-end">{u.parts.mismatch}</td>
+                  <td className="text-end">{u.parts.delayed}</td>
+                  <td className="text-end">{u.parts.duplicate}</td>
+                  <td className="text-end">{u.parts.missingTotal}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function DuplicatesPanel({ duplicates }) {
+  return (
+    <SectionCard
+      icon="bi-copy"
+      title="แถวที่สงสัยว่าบันทึกซ้ำ"
+      subtitle="หน่วยเดียวกัน วันเดียวกัน ลักษณะบริการเดียวกัน และยอดเท่ากัน"
+    >
+      {duplicates.groups.length === 0 ? (
+        <div className="small text-success">
+          <i className="bi bi-check2-circle me-1" />
+          ไม่พบแถวที่เข้าข่ายบันทึกซ้ำในรอบที่เลือก
+        </div>
+      ) : (
+        <div className="table-responsive">
+          <table className="table table-sm table-pastel align-middle mb-0">
+            <thead>
+              <tr>
+                <th>วันที่</th>
+                <th>หน่วยบริการ</th>
+                <th>ลักษณะบริการ</th>
+                <th className="text-end">ยอด</th>
+                <th className="text-end">จำนวนแถว</th>
+                <th className="text-end">ห่างกัน (นาที)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {duplicates.groups.slice(0, 15).map((g) => (
+                <tr key={`${g.unitName}-${g.operationDate}-${g.total}`}>
+                  <td className="text-nowrap">{formatThaiDate(g.operationDate, true)}</td>
+                  <td>{g.unitName}</td>
+                  <td className="small">{g.serviceMode}</td>
+                  <td className="text-end">{nf(g.total)}</td>
+                  <td className="text-end">{g.count}</td>
+                  <td className="text-end">{g.spreadMinutes === null ? '-' : nf(g.spreadMinutes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+export default function AdvancedAnalyticsPanels({ analytics }) {
+  return (
+    <div className="mb-3">
+      <PrescriberPanel mix={analytics.prescriberMix} />
+      <YoyPanel yoy={analytics.yoy} />
+      <ForecastPanel forecast={analytics.forecast} />
+      <EntitlementProfilePanel profile={analytics.unitEntitlementProfile} />
+      <UnitMixPanel mix={analytics.unitMix} />
+      <DrugModeTrendPanel trend={analytics.drugModeTrend} />
+      <QualityScorePanel score={analytics.unitQualityScore} />
+      <DuplicatesPanel duplicates={analytics.deepAnalytics.dataQuality.duplicates} />
+    </div>
+  );
+}

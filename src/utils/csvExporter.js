@@ -5,10 +5,19 @@
 
 import { ENTITLEMENT_FIELDS } from './dataNormalizer.js';
 
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+
+/** ป้ายระดับผู้สั่งสำหรับไฟล์ส่งออก — ช่องว่างคงเป็นค่าว่าง ไม่เดาว่าเป็นแพทย์ รพ.สต. */
+const PRESCRIBER_SOURCE_LABEL = {
+  staff: 'แพทย์ Staff',
+  other: 'อื่นๆ',
+};
+
 export function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
   let str = String(value);
-  if (/^\s*[=+\-@\t\r]/.test(str)) {
+  // ตัวเลขติดลบปกติต้องคงรูปไว้ให้โปรแกรมตารางอ่านเป็นตัวเลข ไม่ใช่ข้อความ
+  if (!PLAIN_NUMBER.test(str.trim()) && /^\s*[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\n\r]/.test(str)) {
@@ -64,6 +73,8 @@ export function buildRawRecordsCsv(records = []) {
     'ประเภทงาน',
     'รายชื่อ รพ.สต. / หน่วยบริการ',
     'ลักษณะบริการ',
+    'แพทย์สั่งยา',
+    'ระดับผู้สั่ง',
     ...ENTITLEMENT_FIELDS.map((f) => f.label),
     'รวมตามคอลัมน์ (ราย)',
     'ผลรวม 8 สิทธิ (ราย)',
@@ -79,6 +90,8 @@ export function buildRawRecordsCsv(records = []) {
     r.datasetLabel,
     r.unitName,
     r.serviceMode,
+    r.prescribedBy || '',
+    PRESCRIBER_SOURCE_LABEL[r.prescriberSource] || '',
     ...ENTITLEMENT_FIELDS.map((f) => r.entitlements?.[f.key] || 0),
     r.total,
     r.computedTotal,
