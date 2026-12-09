@@ -364,6 +364,10 @@ function buildPrescriberMix(filtered) {
   let pcuRows = 0;
   let otherRows = 0;
   let unknownRows = 0;
+  let staffPatients = 0;
+  let pcuPatients = 0;
+  let otherPatients = 0;
+  let unknownPatients = 0;
   const otherValues = new Set();
   const unitMap = new Map();
   const monthMap = new Map();
@@ -375,26 +379,43 @@ function buildPrescriberMix(filtered) {
     const isTracked = trackedFrom !== null && r.operationDate >= trackedFrom;
     if (!isTracked) {
       unknownRows += 1;
+      unknownPatients += r.total;
       continue;
     }
 
-    if (r.prescriberSource === 'staff') staffRows += 1;
-    else if (r.prescriberSource === 'other') {
+    if (r.prescriberSource === 'staff') {
+      staffRows += 1;
+      staffPatients += r.total;
+    } else if (r.prescriberSource === 'other') {
       otherRows += 1;
+      otherPatients += r.total;
       if (r.prescribedBy) otherValues.add(r.prescribedBy);
-    } else pcuRows += 1;
+    } else {
+      pcuRows += 1;
+      pcuPatients += r.total;
+    }
 
     if (!unitMap.has(r.unitName)) {
-      unitMap.set(r.unitName, { unitName: r.unitName, trackedRows: 0, staffRows: 0 });
+      unitMap.set(r.unitName, { unitName: r.unitName, trackedRows: 0, trackedPatients: 0, staffRows: 0, staffPatients: 0 });
     }
     const unit = unitMap.get(r.unitName);
     unit.trackedRows += 1;
-    if (r.prescriberSource === 'staff') unit.staffRows += 1;
+    unit.trackedPatients += r.total;
+    if (r.prescriberSource === 'staff') {
+      unit.staffRows += 1;
+      unit.staffPatients += r.total;
+    }
 
-    if (!monthMap.has(r.monthKey)) monthMap.set(r.monthKey, { monthKey: r.monthKey, trackedRows: 0, staffRows: 0 });
+    if (!monthMap.has(r.monthKey)) {
+      monthMap.set(r.monthKey, { monthKey: r.monthKey, trackedRows: 0, trackedPatients: 0, staffRows: 0, staffPatients: 0 });
+    }
     const month = monthMap.get(r.monthKey);
     month.trackedRows += 1;
-    if (r.prescriberSource === 'staff') month.staffRows += 1;
+    month.trackedPatients += r.total;
+    if (r.prescriberSource === 'staff') {
+      month.staffRows += 1;
+      month.staffPatients += r.total;
+    }
 
     const kind = classifyDrugMode(r.serviceMode);
     if (kind === 'postal' || kind === 'pickup') {
@@ -404,24 +425,31 @@ function buildPrescriberMix(filtered) {
   }
 
   const trackedRows = staffRows + pcuRows + otherRows;
+  const trackedPatients = staffPatients + pcuPatients + otherPatients;
 
   return {
     trackedFrom,
     trackedRows,
+    trackedPatients,
     unknownRows,
+    unknownPatients,
     staffRows,
+    staffPatients,
     pcuRows,
+    pcuPatients,
     otherRows,
+    otherPatients,
     otherValues: Array.from(otherValues),
     staffPct: pct(staffRows, trackedRows),
+    staffPatientPct: pct(staffPatients, trackedPatients),
     reliable: trackedRows >= RELIABLE_TRACKED_ROWS,
     reliableAt: RELIABLE_TRACKED_ROWS,
     byUnit: Array.from(unitMap.values())
-      .map((u) => ({ ...u, staffPct: pct(u.staffRows, u.trackedRows) }))
-      .sort((a, b) => b.trackedRows - a.trackedRows),
+      .map((u) => ({ ...u, staffPct: pct(u.staffRows, u.trackedRows), staffPatientPct: pct(u.staffPatients, u.trackedPatients) }))
+      .sort((a, b) => b.trackedPatients - a.trackedPatients),
     byMonth: Array.from(monthMap.values())
       .sort((a, b) => a.monthKey.localeCompare(b.monthKey))
-      .map((m) => ({ ...m, staffPct: pct(m.staffRows, m.trackedRows) })),
+      .map((m) => ({ ...m, staffPct: pct(m.staffRows, m.trackedRows), staffPatientPct: pct(m.staffPatients, m.trackedPatients) })),
     byMode: {
       postal: { ...modeCounts.postal, staffPct: pct(modeCounts.postal.staff, modeCounts.postal.staff + modeCounts.postal.pcu) },
       pickup: { ...modeCounts.pickup, staffPct: pct(modeCounts.pickup.staff, modeCounts.pickup.staff + modeCounts.pickup.pcu) },

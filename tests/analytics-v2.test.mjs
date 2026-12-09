@@ -133,6 +133,10 @@ test('แถวซ้ำ, lag ติดลบ และสัดส่วนผ�
   assert.equal(a.prescriberMix.pcuRows, 1);
   assert.equal(a.prescriberMix.unknownRows, 5);
   assert.equal(a.prescriberMix.staffPct, 50);
+  assert.equal(a.prescriberMix.trackedPatients, 3);
+  assert.equal(a.prescriberMix.staffPatients, 1);
+  assert.equal(a.prescriberMix.pcuPatients, 2);
+  assert.equal(a.prescriberMix.staffPatientPct, 33.3);
   assert.equal(a.prescriberMix.reliable, false);
 });
 
@@ -153,5 +157,6 @@ test('บล็อกวิเคราะห์ใหม่คืนค่า�
   assert.equal(a.drugModeTrend.months.length, a.byMonth.length);
   assert.equal(a.prescriberMix.trackedFrom, null);
   assert.equal(a.prescriberMix.trackedRows, 0);
+  assert.equal(a.prescriberMix.trackedPatients, 0);
   assert.equal(a.prescriberMix.reliable, false);
 });

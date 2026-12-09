@@ -49,7 +49,7 @@ function PrescriberPanel({ mix }) {
     <SectionCard
       icon="bi-person-badge"
       title="ผู้สั่งยา: แพทย์ Staff เทียบแพทย์ รพ.สต."
-      subtitle={`เริ่มเก็บข้อมูลวันที่ ${formatThaiDate(mix.trackedFrom)} · นับได้ ${nf(mix.trackedRows)} ครั้ง`}
+      subtitle={`เริ่มเก็บข้อมูลวันที่ ${formatThaiDate(mix.trackedFrom)} · ${nf(mix.trackedPatients)} ราย จากการเบิก ${nf(mix.trackedRows)} ครั้ง`}
     >
       {!mix.reliable && (
         <div className="alert alert-warning rounded-4 small py-2 mb-3">
@@ -60,22 +60,26 @@ function PrescriberPanel({ mix }) {
       <div className="row g-2 mb-3">
         <div className="col-6 col-lg-3">
           <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
-            <div className="small text-muted-theme">แพทย์ Staff สั่ง</div>
-            <div className="fs-5 fw-bold text-accent">{nf(mix.staffRows)}</div>
-            <div className="small text-muted-theme">{mix.staffPct}% ของที่ระบุได้</div>
+            <div className="small text-muted-theme">คนไข้ที่แพทย์ Staff สั่ง</div>
+            <div className="fs-5 fw-bold text-accent">{nf(mix.staffPatients)} ราย</div>
+            <div className="small text-muted-theme">{mix.staffPatientPct}% ของคนไข้ที่ระบุได้</div>
           </div>
         </div>
         <div className="col-6 col-lg-3">
           <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
-            <div className="small text-muted-theme">แพทย์ รพ.สต. สั่ง</div>
-            <div className="fs-5 fw-bold">{nf(mix.pcuRows)}</div>
-            <div className="small text-muted-theme">ช่องผู้สั่งว่าง</div>
+            <div className="small text-muted-theme">คนไข้ที่แพทย์ รพ.สต. สั่ง</div>
+            <div className="fs-5 fw-bold">{nf(mix.pcuPatients)} ราย</div>
+            <div className="small text-muted-theme">
+              {mix.trackedPatients
+                ? `${Number(((mix.pcuPatients / mix.trackedPatients) * 100).toFixed(1))}% (ช่องผู้สั่งว่าง)`
+                : 'ช่องผู้สั่งว่าง'}
+            </div>
           </div>
         </div>
         <div className="col-6 col-lg-3">
           <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
-            <div className="small text-muted-theme">ค่าอื่นที่พบ</div>
-            <div className="fs-5 fw-bold">{nf(mix.otherRows)}</div>
+            <div className="small text-muted-theme">คนไข้ที่ผู้สั่งเป็นค่าอื่น</div>
+            <div className="fs-5 fw-bold">{nf(mix.otherPatients)} ราย</div>
             <div className="small text-muted-theme">
               {mix.otherValues.length ? mix.otherValues.join(', ') : 'ไม่มี'}
             </div>
@@ -84,8 +88,8 @@ function PrescriberPanel({ mix }) {
         <div className="col-6 col-lg-3">
           <div className="p-3 rounded-4 h-100" style={{ background: 'var(--bg-surface-soft)' }}>
             <div className="small text-muted-theme">ก่อนเริ่มเก็บ (ไม่นับ)</div>
-            <div className="fs-5 fw-bold">{nf(mix.unknownRows)}</div>
-            <div className="small text-muted-theme">ยังไม่มีคำถามนี้</div>
+            <div className="fs-5 fw-bold">{nf(mix.unknownPatients)} ราย</div>
+            <div className="small text-muted-theme">{nf(mix.unknownRows)} ครั้ง ยังไม่มีคำถามนี้</div>
           </div>
         </div>
       </div>
@@ -96,18 +100,20 @@ function PrescriberPanel({ mix }) {
             <thead>
               <tr>
                 <th>หน่วยบริการ</th>
-                <th className="text-end">ครั้งที่ระบุได้</th>
-                <th className="text-end">แพทย์ Staff</th>
-                <th className="text-end">สัดส่วน</th>
+                <th className="text-end">คนไข้รวม (ราย)</th>
+                <th className="text-end">แพทย์ Staff (ราย)</th>
+                <th className="text-end">แพทย์ รพ.สต. (ราย)</th>
+                <th className="text-end">สัดส่วน Staff</th>
               </tr>
             </thead>
             <tbody>
               {mix.byUnit.map((u) => (
                 <tr key={u.unitName}>
                   <td>{u.unitName}</td>
-                  <td className="text-end">{nf(u.trackedRows)}</td>
-                  <td className="text-end">{nf(u.staffRows)}</td>
-                  <td className="text-end">{u.staffPct}%</td>
+                  <td className="text-end">{nf(u.trackedPatients)}</td>
+                  <td className="text-end">{nf(u.staffPatients)}</td>
+                  <td className="text-end">{nf(u.trackedPatients - u.staffPatients)}</td>
+                  <td className="text-end">{u.staffPatientPct}%</td>
                 </tr>
               ))}
             </tbody>
