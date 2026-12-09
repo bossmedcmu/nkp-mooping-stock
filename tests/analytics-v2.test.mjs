@@ -137,7 +137,6 @@ test('แถวซ้ำ, lag ติดลบ และสัดส่วนผ�
   assert.equal(a.prescriberMix.staffPatients, 1);
   assert.equal(a.prescriberMix.pcuPatients, 2);
   assert.equal(a.prescriberMix.staffPatientPct, 33.3);
-  assert.equal(a.prescriberMix.reliable, false);
 });
 
 test('แถวที่ระบุผู้สั่งก่อนวันเริ่มนับ ยังถูกนับตามค่าที่กรอก', () => {
@@ -173,5 +172,4 @@ test('บล็อกวิเคราะห์ใหม่คืนค่า�
   assert.equal(a.prescriberMix.trackedFrom, '2026-12-09');
   assert.equal(a.prescriberMix.trackedRows, 0);
   assert.equal(a.prescriberMix.trackedPatients, 0);
-  assert.equal(a.prescriberMix.reliable, false);
 });

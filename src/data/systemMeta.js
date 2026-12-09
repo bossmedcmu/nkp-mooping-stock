@@ -3,7 +3,7 @@
  * สื่อสารด้วยภาษาไทยเชิงคุณประโยชน์ด้านการปฏิบัติงานและความปลอดภัยของข้อมูล
  */
 
-export const SYSTEM_VERSION = '2.03.02';
+export const SYSTEM_VERSION = '2.03.03';
 
 export const SYSTEM_UPDATED_ISO =
   typeof __APP_BUILD_TIME_ISO__ !== 'undefined' ? __APP_BUILD_TIME_ISO__ : '';
@@ -68,8 +68,15 @@ export const SECURITY_HIGHLIGHTS = [
 
 export const USER_CHANGELOG = [
   {
-    version: '2.03.02',
+    version: '2.03.03',
     dateLabel: 'ปรับปรุงล่าสุด',
+    items: [
+      'ให้บทสรุปผู้สั่งยาสรุปได้ทันทีตามข้อมูลที่มี ไม่รอจำนวนครั้งขั้นต่ำ และเพิ่มคำอธิบายภาพรวมเป็นภาษาคนกำกับตัวเลข',
+    ],
+  },
+  {
+    version: '2.03.02',
+    dateLabel: 'ก่อนหน้า',
     items: [
       'ปักวันเริ่มนับผู้สั่งยาเป็น 9 ธันวาคม 2569 เพื่อไม่ให้การแก้คำตอบย้อนหลังทําให้ยอดเก่าถูกตีความเป็นแพทย์ รพ.สต. โดยไม่ตั้งใจ และนับตามค่าที่กรอกจริงแม้อยู่นอกช่วง',
     ],

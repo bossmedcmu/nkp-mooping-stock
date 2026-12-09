@@ -51,11 +51,23 @@ function PrescriberPanel({ mix }) {
       title="ผู้สั่งยา: แพทย์ Staff เทียบแพทย์ รพ.สต."
       subtitle={`เริ่มเก็บข้อมูลวันที่ ${formatThaiDate(mix.trackedFrom)} · ${nf(mix.trackedPatients)} ราย จากการเบิก ${nf(mix.trackedRows)} ครั้ง`}
     >
-      {!mix.reliable && (
-        <div className="alert alert-warning rounded-4 small py-2 mb-3">
-          ข้อมูลยังไม่พอสรุปเป็นภาพรวม (ต้องมีอย่างน้อย {mix.reliableAt} ครั้ง) — ตัวเลขด้านล่างคือข้อมูลเท่าที่มี
-        </div>
-      )}
+      <div
+        className="p-3 rounded-4 mb-3 small lh-lg"
+        style={{ background: 'var(--bg-surface-soft)', borderLeft: '3px solid var(--accent-primary)' }}
+      >
+        ตั้งแต่ {formatThaiDate(mix.trackedFrom)} มีการเบิกยาที่ระบุผู้สั่งได้ {nf(mix.trackedRows)} ครั้ง รวม{' '}
+        <strong>{nf(mix.trackedPatients)} ราย</strong> — แพทย์ Staff สั่ง {nf(mix.staffRows)} ครั้ง (
+        {nf(mix.staffPatients)} ราย, {mix.staffPatientPct}%) และแพทย์ รพ.สต. สั่ง {nf(mix.pcuRows)} ครั้ง (
+        {nf(mix.pcuPatients)} ราย,{' '}
+        {mix.trackedPatients
+          ? `${Number(((mix.pcuPatients / mix.trackedPatients) * 100).toFixed(1))}%`
+          : '0%'}
+        )
+        {mix.otherRows > 0 &&
+          ` · ผู้สั่งที่เป็นค่าอื่นอีก ${nf(mix.otherRows)} ครั้ง (${nf(mix.otherPatients)} ราย)`}
+        {mix.unknownRows > 0 &&
+          ` · อีก ${nf(mix.unknownRows)} แถวก่อนวันเริ่มนับยังไม่มีคำถามนี้ จึงไม่นำมารวม`}
+      </div>
 
       <div className="row g-2 mb-3">
         <div className="col-6 col-lg-3">

@@ -928,7 +928,7 @@ function buildActionableInsights({
   }
 
   // 9. การพึ่งแพทย์ Staff ในการสั่งยา
-  if (advanced.prescriberMix.reliable && advanced.prescriberMix.staffRows > 0) {
+  if (advanced.prescriberMix.trackedRows > 0) {
     const topStaffUnit = [...advanced.prescriberMix.byUnit].sort((a, b) => b.staffPct - a.staffPct)[0];
     recommendations.push({
       id: 'prescriber-staff-share',

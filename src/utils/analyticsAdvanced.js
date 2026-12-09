@@ -12,7 +12,6 @@ import { diffDays } from './thaiTime.js';
 
 const OVERDUE_DAYS = 45;
 const SLOW_GAP_DAYS = 30;
-const RELIABLE_TRACKED_ROWS = 20;
 /**
  * วันเริ่มเก็บคำถาม "แพทย์สั่งยา" (9 ธ.ค. 2569) — ปักไว้ ไม่คำนวณจากข้อมูล
  * ถ้าคำนวณจากแถวแรกที่มีค่า การเติมคำตอบย้อนหลังแถวเดียวจะทําให้วันเริ่มถอย
@@ -446,8 +445,6 @@ function buildPrescriberMix(filtered) {
     otherValues: Array.from(otherValues),
     staffPct: pct(staffRows, trackedRows),
     staffPatientPct: pct(staffPatients, trackedPatients),
-    reliable: trackedRows >= RELIABLE_TRACKED_ROWS,
-    reliableAt: RELIABLE_TRACKED_ROWS,
     byUnit: Array.from(unitMap.values())
       .map((u) => ({ ...u, staffPct: pct(u.staffRows, u.trackedRows), staffPatientPct: pct(u.staffPatients, u.trackedPatients) }))
       .sort((a, b) => b.trackedPatients - a.trackedPatients),
