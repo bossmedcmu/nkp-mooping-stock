@@ -140,6 +140,21 @@ test('แถวซ้ำ, lag ติดลบ และสัดส่วนผ�
   assert.equal(a.prescriberMix.reliable, false);
 });
 
+test('แถวที่ระบุผู้สั่งก่อนวันเริ่มนับ ยังถูกนับตามค่าที่กรอก', () => {
+  const { allRecords } = normalizeDrug([
+    drugRow({ ts: '2026-11-01 09:00:00', op: '2026-11-01', prescriber: 'แพทย์ Staff', ucNkp: '4' }),
+    drugRow({ ts: '2026-11-02 09:00:00', op: '2026-11-02', prescriber: '', ucNkp: '7' }),
+  ]);
+
+  const a = computeAnalytics(allRecords, {});
+
+  assert.equal(a.prescriberMix.trackedFrom, '2026-12-09');
+  assert.equal(a.prescriberMix.staffPatients, 4);
+  assert.equal(a.prescriberMix.pcuPatients, 0);
+  assert.equal(a.prescriberMix.unknownRows, 1);
+  assert.equal(a.prescriberMix.unknownPatients, 7);
+});
+
 test('บล็อกวิเคราะห์ใหม่คืนค่าตามสัญญา และไม่สรุปผู้สั่งยาเมื่อไม่มีคอลัมน์นั้น', () => {
   const { allRecords } = normalizeAllData(
     parseCsvToRowObjects(SAMPLE_LAB_CSV),
@@ -155,7 +170,7 @@ test('บล็อกวิเคราะห์ใหม่คืนค่า�
   assert.equal(a.unitQualityScore.units.length, a.byUnit.length);
   assert.ok(Array.isArray(a.yearlyCycle.units));
   assert.equal(a.drugModeTrend.months.length, a.byMonth.length);
-  assert.equal(a.prescriberMix.trackedFrom, null);
+  assert.equal(a.prescriberMix.trackedFrom, '2026-12-09');
   assert.equal(a.prescriberMix.trackedRows, 0);
   assert.equal(a.prescriberMix.trackedPatients, 0);
   assert.equal(a.prescriberMix.reliable, false);

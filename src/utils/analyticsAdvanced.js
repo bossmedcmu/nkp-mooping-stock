@@ -13,6 +13,12 @@ import { diffDays } from './thaiTime.js';
 const OVERDUE_DAYS = 45;
 const SLOW_GAP_DAYS = 30;
 const RELIABLE_TRACKED_ROWS = 20;
+/**
+ * วันเริ่มเก็บคำถาม "แพทย์สั่งยา" (9 ธ.ค. 2569) — ปักไว้ ไม่คำนวณจากข้อมูล
+ * ถ้าคำนวณจากแถวแรกที่มีค่า การเติมคำตอบย้อนหลังแถวเดียวจะทําให้วันเริ่มถอย
+ * และแถวว่างก่อนหน้าถูกตีความเป็น "แพทย์ รพ.สต." ทั้งหมดโดยไม่ตั้งใจ
+ */
+const PRESCRIBER_TRACKING_START = '2026-12-09';
 const ENTITLEMENT_PROFILE_MIN_PATIENTS = 20;
 
 function pct(part, whole) {
@@ -354,11 +360,7 @@ function buildDrugModeTrend(filtered, byMonth) {
 }
 
 function buildPrescriberMix(filtered) {
-  const trackedDates = filtered
-    .filter((r) => r.prescriberSource === 'staff' || r.prescriberSource === 'other')
-    .map((r) => r.operationDate)
-    .sort();
-  const trackedFrom = trackedDates.length ? trackedDates[0] : null;
+  const trackedFrom = PRESCRIBER_TRACKING_START;
 
   let staffRows = 0;
   let pcuRows = 0;
@@ -376,8 +378,10 @@ function buildPrescriberMix(filtered) {
   for (const r of filtered) {
     if (r.datasetType !== 'drug') continue;
 
-    const isTracked = trackedFrom !== null && r.operationDate >= trackedFrom;
-    if (!isTracked) {
+    // กรอกค่าจริงมาก็นับตามค่านั้นเสมอ แม้อยู่นอกช่วง (เช่น แก้คำตอบย้อนหลัง)
+    // ส่วนช่องว่างจะเป็น "แพทย์ รพ.สต." เฉพาะแถวตั้งแต่วันเริ่มนับเท่านั้น
+    const hasPrescriberValue = r.prescriberSource !== 'blank';
+    if (!hasPrescriberValue && r.operationDate < trackedFrom) {
       unknownRows += 1;
       unknownPatients += r.total;
       continue;

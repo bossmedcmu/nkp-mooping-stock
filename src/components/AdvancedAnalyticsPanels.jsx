@@ -31,7 +31,7 @@ function EmptyNote({ children }) {
 }
 
 function PrescriberPanel({ mix }) {
-  if (!mix || mix.trackedFrom === null) {
+  if (!mix || mix.trackedRows === 0) {
     return (
       <SectionCard
         icon="bi-person-badge"
