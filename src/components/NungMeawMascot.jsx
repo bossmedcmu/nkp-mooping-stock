@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import NungMeawFigure from './NungMeawFigure.jsx';
 import { formatThaiDate } from '../utils/thaiTime.js';
 import {
@@ -14,30 +14,43 @@ import {
 
 const AUTO_POSES = ['sit', 'play', 'roll', 'sit', 'peek'];
 
+function readViewport() {
+  if (typeof window === 'undefined') return { w: 1200, h: 800 };
+  const vv = window.visualViewport;
+  return {
+    w: Math.round(vv ? vv.width : window.innerWidth),
+    h: Math.round(vv ? vv.height : window.innerHeight),
+  };
+}
+
+function isCompactViewport(vp) {
+  return vp.w <= 768 || vp.h <= 500;
+}
+
 export default function NungMeawMascot({
   analytics,
   sourceType,
   isSyncing = false,
   remainingMinutes = 0,
-  datasetMode = 'ALL',
   activeFilterCount = 0,
   prefs,
   onUpdatePrefs,
   onSelectUnitFromMascot,
   onOpenPrint,
-  onSyncNow,
-  onToggleColorMode,
-  onToggleThemePreference,
   onNavigateTab,
-  onChangeDatasetMode,
   onResetFilters,
   onExportCsv,
 }) {
+  const [viewport, setViewport] = useState(() => readViewport());
   const [panelOpen, setPanelOpen] = useState(false);
   const [activePanelTab, setActivePanelTab] = useState('assistant'); // 'assistant' | 'wardrobe' | 'play'
-  const [bubbleVisible, setBubbleVisible] = useState(true);
+  const [bubbleVisible, setBubbleVisible] = useState(() => !isCompactViewport(readViewport()));
+  const [bubbleDismissed, setBubbleDismissed] = useState(false);
   const [bubbleOverride, setBubbleOverride] = useState('');
   const [bubbleIndex, setBubbleIndex] = useState(0);
+
+  // ย่อเก็บอัตโนมัติบนมือถือ / จอแนวนอนเตี้ย (override ด้วยการกดปุ่มเรียกคืนได้)
+  const [compactMinimized, setCompactMinimized] = useState(() => isCompactViewport(readViewport()));
 
   const [pose, setPose] = useState('sit');
   const [manualPoseLockedUntil, setManualPoseLockedUntil] = useState(0);
@@ -50,12 +63,12 @@ export default function NungMeawMascot({
   const [assistantReply, setAssistantReply] = useState(null);
 
   const [isDragging, setIsDragging] = useState(false);
+  const [dragPosition, setDragPosition] = useState(null);
   const [microOffset, setMicroOffset] = useState({ x: 0, y: 0 });
-  const [viewport, setViewport] = useState(() =>
-    typeof window !== 'undefined'
-      ? { w: window.innerWidth, h: window.innerHeight }
-      : { w: 1200, h: 800 }
-  );
+
+  const prefsPositionRef = useRef(prefs.position);
+  prefsPositionRef.current = prefs.position;
+  const prevCompactRef = useRef(isCompactViewport(readViewport()));
 
   const dragStateRef = useRef({
     active: false,
@@ -64,17 +77,38 @@ export default function NungMeawMascot({
     startY: 0,
     originX: 0,
     originY: 0,
+    latestPos: null,
   });
+  const timeoutsRef = useRef([]);
   const lastInteractionRef = useRef(Date.now());
   const lastClickTimeRef = useRef(0);
   const warnedExpiryRef = useRef(false);
   const prevSyncingRef = useRef(isSyncing);
 
+  const scheduleTimeout = useCallback((fn, delay) => {
+    const id = setTimeout(() => {
+      timeoutsRef.current = timeoutsRef.current.filter((t) => t !== id);
+      fn();
+    }, delay);
+    timeoutsRef.current.push(id);
+    return id;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timeoutsRef.current) clearTimeout(id);
+      timeoutsRef.current = [];
+    };
+  }, []);
+
+  const isMinimized = Boolean(prefs.minimized) || (isCompactViewport(viewport) && compactMinimized);
+  const activePosition = dragPosition || prefs.position;
+
   const topUnit = analytics.byUnit[0];
   const topEntitlement = analytics.entitlementSummary[0];
 
   const playfulMessages = useMemo(() => {
-    const msgs = [
+    return [
       'เหมียว~ ลากนุ้งเหมียวไปวางมุมไหนก็ได้นะ หรือกดแต่งตัวให้น้องหน่อยสิ!',
       `ดุนะบอกเลย! ยอดรวมตอนนี้ ${analytics.summary.totalPatients.toLocaleString()} รายแล้วนะ เช็กครบยังเอ่ย?`,
       topUnit
@@ -83,42 +117,63 @@ export default function NungMeawMascot({
       'พิมพ์ถามนุ้งเหมียวได้เลยนะ เช่น "รพ.สต.ไหนเยอะสุด" หรือ "สิทธิ UC เท่าไหร่"',
       sourceType === 'live'
         ? `สิทธิ ${topEntitlement?.shortLabel || 'UC'} เยอะสุด (${topEntitlement?.pct || 0}%) นุ้งเหมียวจำแม่นมาก!`
-        : 'แง้ว! กด "ดึงข้อมูลใหม่" เพื่ออัปเดตข้อมูลล่าสุดได้เลย!',
+        : 'แง้ว! กด "ดึงข้อมูลล่าสุด" บนแถบด้านบนเพื่ออัปเดตข้อมูลได้เลย!',
       'ทำงานเหนื่อยมั้ย? แวะโยนบอลหรือให้ปลาทูนุ้งเหมียวได้นะเหมียว~',
     ];
-    return msgs;
   }, [analytics.summary.totalPatients, topUnit, topEntitlement, sourceType]);
 
-  // อัปเดตขนาดหน้าจอและปรับตำแหน่งไม่ให้ล้นขอบเมื่อย่อ/ขยายหน้าต่าง
+  // อัปเดตขนาดหน้าจอและปรับตำแหน่งไม่ให้ล้นขอบเมื่อย่อ/ขยาย/หมุนจอ
   useEffect(() => {
-    function handleResize() {
-      const nextVp = { w: window.innerWidth, h: window.innerHeight };
+    function handleViewportChange() {
+      const nextVp = readViewport();
       setViewport(nextVp);
-      if (prefs.position) {
-        const clamped = clampMascotPosition(prefs.position, nextVp, nextVp.w <= 576);
-        if (clamped.x !== prefs.position.x || clamped.y !== prefs.position.y) {
+      const compact = isCompactViewport(nextVp);
+      if (!prevCompactRef.current && compact) {
+        setCompactMinimized(true);
+        setBubbleVisible(false);
+      }
+      prevCompactRef.current = compact;
+      const currentPos = prefsPositionRef.current;
+      if (currentPos) {
+        const clamped = clampMascotPosition(currentPos, nextVp, compact);
+        if (clamped.x !== currentPos.x || clamped.y !== currentPos.y) {
           onUpdatePrefs({ position: clamped });
         }
       }
     }
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [prefs.position, onUpdatePrefs]);
 
-  // ข้อความปุยเมฆเชิงหยอกล้อขึ้นมาทุก 32 วินาที
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('orientationchange', handleViewportChange);
+    const vv = window.visualViewport;
+    if (vv) {
+      vv.addEventListener('resize', handleViewportChange);
+      vv.addEventListener('scroll', handleViewportChange);
+    }
+
+    return () => {
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('orientationchange', handleViewportChange);
+      if (vv) {
+        vv.removeEventListener('resize', handleViewportChange);
+        vv.removeEventListener('scroll', handleViewportChange);
+      }
+    };
+  }, [onUpdatePrefs]);
+
+  // ข้อความปุยเมฆเชิงหยอกล้อขึ้นมาทุก 32 วินาที (ไม่เด้งซ้ำหากผู้ใช้กดปิดไปแล้ว)
   useEffect(() => {
-    if (prefs.minimized) return undefined;
+    if (isMinimized || bubbleDismissed) return undefined;
     const timer = setInterval(() => {
       setBubbleOverride('');
       setBubbleIndex((prev) => (prev + 1) % playfulMessages.length);
       setBubbleVisible(true);
     }, 32000);
     return () => clearInterval(timer);
-  }, [playfulMessages.length, prefs.minimized]);
+  }, [playfulMessages.length, isMinimized, bubbleDismissed]);
 
-  // สลับอิริยาบถ + ขยับระยะสั้นๆ อัตโนมัติ และฟุบนอนเมื่อไม่มีการโต้ตอบนาน
+  // สลับอิริยาบถ + ขยับระยะสั้นๆ อัตโนมัติ (อ่าน position ล่าสุดผ่าน ref เพื่อไม่ให้เกิด stale closure)
   useEffect(() => {
-    if (prefs.minimized) return undefined;
+    if (isMinimized) return undefined;
     const timer = setInterval(() => {
       if (dragStateRef.current.active || isSyncing) return;
       const now = Date.now();
@@ -135,15 +190,15 @@ export default function NungMeawMascot({
       if (!panelOpen) {
         const nextPose = AUTO_POSES[Math.floor(Math.random() * AUTO_POSES.length)];
         setPose(nextPose);
-        // ขยับตัวระยะสั้นๆ รอบจุดที่วางไว้ (คุมไม่ให้เกินขอบปลอดภัย)
         const nextDx = Math.round((Math.random() - 0.5) * 18);
         const nextDy = Math.round((Math.random() - 0.5) * 8);
-        const vp = typeof window !== 'undefined' ? { w: window.innerWidth, h: window.innerHeight } : viewport;
-        const basePos = clampMascotPosition(prefs.position, vp, vp.w <= 576);
+        const vp = readViewport();
+        const compact = isCompactViewport(vp);
+        const basePos = clampMascotPosition(prefsPositionRef.current, vp, compact);
         const shiftedPos = clampMascotPosition(
           { x: basePos.x + nextDx, y: basePos.y + nextDy },
           vp,
-          vp.w <= 576
+          compact
         );
         setMicroOffset({
           x: shiftedPos.x - basePos.x,
@@ -152,23 +207,27 @@ export default function NungMeawMascot({
       }
     }, 6500);
     return () => clearInterval(timer);
-  }, [prefs.minimized, panelOpen, isSyncing, manualPoseLockedUntil]);
+  }, [isMinimized, panelOpen, isSyncing, manualPoseLockedUntil]);
 
   // อารมณ์ตามสถานะการดึงข้อมูลล่าสุด
   useEffect(() => {
     if (isSyncing) {
       setPose('peek');
-      setBubbleOverride('กำลังดึงข้อมูลล่าสุดให้อยู่นะ รอแป๊บเดียวเหมียว~');
-      setBubbleVisible(true);
+      if (!bubbleDismissed) {
+        setBubbleOverride('กำลังดึงข้อมูลล่าสุดให้อยู่นะ รอแป๊บเดียวเหมียว~');
+        setBubbleVisible(true);
+      }
     } else if (prevSyncingRef.current && !isSyncing) {
       setPose('happy');
       setShowHearts(true);
-      setBubbleOverride('ดึงข้อมูลล่าสุดเรียบร้อยแล้วเหมียว!');
-      setBubbleVisible(true);
-      setTimeout(() => setShowHearts(false), 1800);
+      if (!bubbleDismissed) {
+        setBubbleOverride('ดึงข้อมูลล่าสุดเรียบร้อยแล้วเหมียว!');
+        setBubbleVisible(true);
+      }
+      scheduleTimeout(() => setShowHearts(false), 1800);
     }
     prevSyncingRef.current = isSyncing;
-  }, [isSyncing]);
+  }, [isSyncing, bubbleDismissed, scheduleTimeout]);
 
   // แจ้งเตือนเมื่อเวลาข้อมูลชั่วคราว 60 นาทีเหลือน้อย (<= 10 นาที)
   useEffect(() => {
@@ -199,7 +258,6 @@ export default function NungMeawMascot({
     return () => clearInterval(timer);
   }, [prefs.breakReminderMinutes, prefs.soundEnabled]);
 
-  // ค้นหารายชื่อ รพ.สต. หรือรายการจากช่องค้นหา
   const searchResults = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     if (!q) return { units: [], records: [] };
@@ -228,7 +286,7 @@ export default function NungMeawMascot({
   function triggerExcited(soundKind = 'meow') {
     setIsExcited(true);
     playMeowSound(soundKind, prefs.soundEnabled);
-    setTimeout(() => setIsExcited(false), 620);
+    scheduleTimeout(() => setIsExcited(false), 620);
   }
 
   function handleSelectPose(newPose, durationMs = 15000) {
@@ -237,7 +295,7 @@ export default function NungMeawMascot({
     setManualPoseLockedUntil(Date.now() + durationMs);
     if (newPose === 'play') {
       setShowBall(true);
-      setTimeout(() => setShowBall(false), 3200);
+      scheduleTimeout(() => setShowBall(false), 3200);
     }
     triggerExcited(newPose === 'happy' ? 'happy' : 'meow');
   }
@@ -247,13 +305,14 @@ export default function NungMeawMascot({
     setPose('happy');
     setManualPoseLockedUntil(Date.now() + 8000);
     setShowHearts(true);
+    setBubbleDismissed(false);
     setBubbleOverride('งื้อ~ ชอบจังเลย ลูบหัวอีกนะเหมียว!');
     setBubbleVisible(true);
     triggerExcited('purr');
     onUpdatePrefs({
       happiness: Math.min(100, (prefs.happiness ?? 80) + 6),
     });
-    setTimeout(() => setShowHearts(false), 1800);
+    scheduleTimeout(() => setShowHearts(false), 1800);
   }
 
   function handleThrowBall() {
@@ -262,14 +321,15 @@ export default function NungMeawMascot({
     setManualPoseLockedUntil(Date.now() + 12000);
     setShowBall(true);
     setShowHearts(true);
+    setBubbleDismissed(false);
     setBubbleOverride('เย้! โยนบอลมาอีกสิ เหมียวตะปบทันหมดเลย!');
     setBubbleVisible(true);
     playMeowSound('boing', prefs.soundEnabled);
     onUpdatePrefs({
       happiness: Math.min(100, (prefs.happiness ?? 80) + 8),
     });
-    setTimeout(() => setShowBall(false), 3500);
-    setTimeout(() => setShowHearts(false), 1600);
+    scheduleTimeout(() => setShowBall(false), 3500);
+    scheduleTimeout(() => setShowHearts(false), 1600);
   }
 
   function handleGiveTreat() {
@@ -278,6 +338,7 @@ export default function NungMeawMascot({
     setManualPoseLockedUntil(Date.now() + 10000);
     setShowTreat(true);
     setShowHearts(true);
+    setBubbleDismissed(false);
     setBubbleOverride('ง่ำๆ ปลาทูอร่อยมาก! มีแรงช่วยตรวจยอด รพ.สต. ต่อแล้วเหมียว!');
     setBubbleVisible(true);
     playMeowSound('happy', prefs.soundEnabled);
@@ -285,8 +346,8 @@ export default function NungMeawMascot({
       happiness: Math.min(100, (prefs.happiness ?? 80) + 10),
       treatsGiven: (prefs.treatsGiven || 0) + 1,
     });
-    setTimeout(() => setShowTreat(false), 1800);
-    setTimeout(() => setShowHearts(false), 1800);
+    scheduleTimeout(() => setShowTreat(false), 1800);
+    scheduleTimeout(() => setShowHearts(false), 1800);
   }
 
   function handleAskQuestion(customQuery) {
@@ -305,9 +366,10 @@ export default function NungMeawMascot({
       onSelectUnitFromMascot(action.payload);
       setPanelOpen(false);
     } else if (action.type === 'tab') {
-      onNavigateTab(action.payload);
+      const targetTab = action.payload === 'insights' ? 'overview' : action.payload;
+      onNavigateTab(targetTab);
       setPanelOpen(false);
-    } else if (action.type === 'print') {
+    } else if (action.type === 'print' && onOpenPrint) {
       onOpenPrint();
       setPanelOpen(false);
     } else if (action.type === 'resetFilters' && onResetFilters) {
@@ -315,7 +377,25 @@ export default function NungMeawMascot({
     }
   }
 
-  // จัดการลากเปลี่ยนตำแหน่ง + คลิก / ดับเบิลคลิก
+  function handleMinimize() {
+    setPanelOpen(false);
+    if (isCompactViewport(viewport)) {
+      setCompactMinimized(true);
+    } else {
+      onUpdatePrefs({ minimized: true });
+    }
+  }
+
+  function handleRestore() {
+    markInteraction();
+    setCompactMinimized(false);
+    if (prefs.minimized) {
+      onUpdatePrefs({ minimized: false });
+    }
+    triggerExcited('meow');
+  }
+
+  // จัดการลากเปลี่ยนตำแหน่ง (ใช้ state ชั่วคราวระหว่างลาก และบันทึกลง localStorage ตอน pointerup เท่านั้น)
   function handlePointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
     markInteraction();
@@ -330,6 +410,7 @@ export default function NungMeawMascot({
       startY: e.clientY,
       originX: currentPos.x,
       originY: currentPos.y,
+      latestPos: null,
     };
 
     try {
@@ -353,16 +434,17 @@ export default function NungMeawMascot({
     }
 
     if (st.moved) {
-      const vp = { w: window.innerWidth, h: window.innerHeight };
+      const vp = readViewport();
       const nextPos = clampMascotPosition(
         {
           x: st.originX + dx,
           y: st.originY + dy,
         },
         vp,
-        vp.w <= 576
+        isCompactViewport(vp)
       );
-      onUpdatePrefs({ position: nextPos });
+      st.latestPos = nextPos;
+      setDragPosition(nextPos);
     }
   }
 
@@ -377,13 +459,18 @@ export default function NungMeawMascot({
     }
 
     if (st.moved) {
+      const finalPos = st.latestPos;
+      st.latestPos = null;
       setIsDragging(false);
+      setDragPosition(null);
+      if (finalPos) {
+        onUpdatePrefs({ position: finalPos });
+      }
       setManualPoseLockedUntil(Date.now() + 5000);
       playMeowSound('meow', prefs.soundEnabled);
       return;
     }
 
-    // แยกแยะคลิกเดียว (เปิด/ปิดแผง) กับดับเบิลคลิก (ลูบหัว)
     const now = Date.now();
     if (now - lastClickTimeRef.current < 280) {
       lastClickTimeRef.current = 0;
@@ -399,48 +486,45 @@ export default function NungMeawMascot({
 
   function handlePointerCancel() {
     dragStateRef.current.active = false;
+    dragStateRef.current.latestPos = null;
+    setDragPosition(null);
     setIsDragging(false);
   }
 
-  // คำนวณพิกัดแยกส่วนสำหรับตัวนุ้งเหมียว กรอบแผง และปุยเมฆข้อความไม่ให้ตกขอบจอ
-  const layout = computeMascotLayout(prefs.position, viewport);
+  const compact = isCompactViewport(viewport);
+  const layout = computeMascotLayout(activePosition, viewport);
 
-  // โหมดพับเก็บชั่วคราว
-  if (prefs.minimized) {
+  // โหมดพับเก็บชั่วคราว (ปุ่มกะทัดรัดมุมขวาล่าง)
+  if (isMinimized) {
     return (
       <div className="nung-meaw-minimized-dock no-print">
         <button
           type="button"
-          className="btn btn-sm btn-pastel-primary shadow d-flex align-items-center gap-2 px-3 py-2"
-          onClick={() => {
-            markInteraction();
-            onUpdatePrefs({ minimized: false });
-            triggerExcited('meow');
-          }}
+          className="btn btn-sm btn-pastel-primary shadow d-flex align-items-center gap-1 px-3 py-2"
+          onClick={handleRestore}
           title="เรียกนุ้งเหมียวกลับมา"
+          aria-label="เรียกนุ้งเหมียวผู้ช่วย"
         >
           <span>🐱</span>
-          <span className="small fw-semibold">เรียกนุ้งเหมียว</span>
+          <span className="small fw-semibold d-none d-sm-inline">นุ้งเหมียว</span>
         </button>
       </div>
     );
   }
 
-  const anchorFigureSize = layout.isMobile ? 0.8 : 1;
+  const anchorFigureSize = compact || layout.isMobile ? 0.72 : 1;
   const bubbleText = bubbleOverride || playfulMessages[bubbleIndex];
 
   return (
     <>
-      {/* แผงควบคุมแบบป๊อปโอเวอร์ (ยึดขอบจออัตโนมัติ ไม่ดันตัวนุ้งเหมียวตกขอบ) */}
+      {/* แผงควบคุมแบบป๊อปโอเวอร์ */}
       {panelOpen && (
         <div className="meaw-panel no-print p-3" style={layout.panelStyle}>
           {/* หัวแผง + สถานะความสุข + ปุ่มควบคุม */}
           <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
             <div className="d-flex align-items-center gap-2 flex-wrap">
               <span className="badge badge-pastel px-2 py-1">นุ้งเหมียวผู้ช่วย</span>
-              <span className="small text-muted-theme">
-                สุข {prefs.happiness ?? 86}%
-              </span>
+              <span className="small text-muted-theme">สุข {prefs.happiness ?? 86}%</span>
             </div>
             <div className="d-flex align-items-center gap-1">
               <button
@@ -455,10 +539,7 @@ export default function NungMeawMascot({
                 type="button"
                 className="btn btn-sm btn-pastel-soft py-0 px-2"
                 title="พับเก็บชั่วคราว"
-                onClick={() => {
-                  setPanelOpen(false);
-                  onUpdatePrefs({ minimized: true });
-                }}
+                onClick={handleMinimize}
               >
                 <i className="bi bi-dash-lg" />
               </button>
@@ -472,10 +553,10 @@ export default function NungMeawMascot({
           </div>
 
           {/* แถบเลือกหมวดในแผง */}
-          <div className="btn-group btn-group-sm w-100 mb-2" role="group" aria-label="หมวดความสามารถนุ้งเหมียว">
+          <div className="d-flex flex-wrap gap-1 mb-2" role="group" aria-label="หมวดความสามารถนุ้งเหมียว">
             <button
               type="button"
-              className={`btn ${activePanelTab === 'assistant' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+              className={`btn btn-sm flex-grow-1 ${activePanelTab === 'assistant' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
               onClick={() => setActivePanelTab('assistant')}
             >
               <i className="bi bi-chat-dots me-1" />
@@ -483,7 +564,7 @@ export default function NungMeawMascot({
             </button>
             <button
               type="button"
-              className={`btn ${activePanelTab === 'wardrobe' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+              className={`btn btn-sm flex-grow-1 ${activePanelTab === 'wardrobe' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
               onClick={() => setActivePanelTab('wardrobe')}
             >
               <i className="bi bi-bag-heart me-1" />
@@ -491,7 +572,7 @@ export default function NungMeawMascot({
             </button>
             <button
               type="button"
-              className={`btn ${activePanelTab === 'play' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+              className={`btn btn-sm flex-grow-1 ${activePanelTab === 'play' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
               onClick={() => setActivePanelTab('play')}
             >
               <i className="bi bi-controller me-1" />
@@ -614,36 +695,11 @@ export default function NungMeawMascot({
                 </div>
               )}
 
-              {/* ทางลัดสั่งงานตัวกรองและแดชบอร์ด */}
+              {/* ทางลัดไปยังแท็บทั้ง 5 + ส่งออก CSV + ล้างตัวกรอง */}
               <div className="small fw-semibold text-muted-theme mb-1" style={{ fontSize: '0.74rem' }}>
-                ทางลัดสั่งงานด่วน
+                ทางลัดหน้าและเครื่องมือ
               </div>
               <div className="d-flex flex-wrap gap-1">
-                {onChangeDatasetMode && (
-                  <>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${datasetMode === 'ALL' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
-                      onClick={() => onChangeDatasetMode('ALL')}
-                    >
-                      รวมทั้งหมด
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${datasetMode === 'lab' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
-                      onClick={() => onChangeDatasetMode('lab')}
-                    >
-                      เฉพาะ Lab
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${datasetMode === 'drug' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
-                      onClick={() => onChangeDatasetMode('drug')}
-                    >
-                      เฉพาะเบิกยา
-                    </button>
-                  </>
-                )}
                 {onResetFilters && activeFilterCount > 0 && (
                   <button type="button" className="btn btn-sm btn-pastel-soft" onClick={onResetFilters}>
                     <i className="bi bi-eraser me-1" />
@@ -658,58 +714,33 @@ export default function NungMeawMascot({
                       onExportCsv();
                       setPose('happy');
                       setShowHearts(true);
-                      setTimeout(() => setShowHearts(false), 1600);
+                      scheduleTimeout(() => setShowHearts(false), 1600);
                     }}
                   >
                     <i className="bi bi-file-earmark-spreadsheet me-1" />
                     ส่งออก CSV
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-sm btn-pastel-soft"
-                  onClick={() => {
-                    onOpenPrint();
-                    setPanelOpen(false);
-                  }}
-                >
-                  <i className="bi bi-printer me-1" />
-                  พิมพ์ A4
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-pastel-soft"
-                  onClick={() => {
-                    onNavigateTab('deep');
-                    setPanelOpen(false);
-                  }}
-                >
-                  <i className="bi bi-compass me-1" />
-                  วิเคราะห์เชิงลึก
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-pastel-soft"
-                  onClick={() => {
-                    onNavigateTab('insights');
-                    setPanelOpen(false);
-                  }}
-                >
-                  <i className="bi bi-lightbulb me-1" />
-                  แนวทางแก้ไข
-                </button>
-                <button type="button" className="btn btn-sm btn-pastel-soft" onClick={onSyncNow}>
-                  <i className="bi bi-arrow-repeat me-1" />
-                  ดึงข้อมูลใหม่
-                </button>
-                <button type="button" className="btn btn-sm btn-pastel-soft" onClick={onToggleThemePreference}>
-                  <i className="bi bi-palette2 me-1" />
-                  สลับโทนสี
-                </button>
-                <button type="button" className="btn btn-sm btn-pastel-soft" onClick={onToggleColorMode}>
-                  <i className="bi bi-circle-half me-1" />
-                  สว่าง/มืด
-                </button>
+                {[
+                  { id: 'overview', icon: 'bi-grid-1x2', label: 'ภาพรวม' },
+                  { id: 'units', icon: 'bi-hospital', label: 'ราย รพ.สต.' },
+                  { id: 'deep', icon: 'bi-compass', label: 'วิเคราะห์เชิงลึก' },
+                  { id: 'time', icon: 'bi-calendar-range', label: 'ช่วงเวลา' },
+                  { id: 'about', icon: 'bi-info-circle', label: 'เกี่ยวกับระบบ' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className="btn btn-sm btn-pastel-soft"
+                    onClick={() => {
+                      onNavigateTab(tab.id);
+                      setPanelOpen(false);
+                    }}
+                  >
+                    <i className={`bi ${tab.icon} me-1`} />
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -918,7 +949,10 @@ export default function NungMeawMascot({
               className="btn-close"
               style={{ fontSize: '0.6rem' }}
               aria-label="ซ่อนข้อความ"
-              onClick={() => setBubbleVisible(false)}
+              onClick={() => {
+                setBubbleVisible(false);
+                setBubbleDismissed(true);
+              }}
             />
           </div>
         </div>
@@ -935,11 +969,25 @@ export default function NungMeawMascot({
         }}
       >
         <div
-          className="nung-meaw-mover"
+          className="nung-meaw-mover position-relative"
           style={{
             transform: `translate3d(${microOffset.x}px, ${microOffset.y}px, 0)`,
           }}
         >
+          {/* ปุ่มย่อเก็บ 1 คลิก */}
+          <button
+            type="button"
+            className="meaw-minimize-corner-btn"
+            title="ย่อนุ้งเหมียวเก็บมุมจอ"
+            aria-label="ย่อนุ้งเหมียวเก็บมุมจอ"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleMinimize();
+            }}
+          >
+            <i className="bi bi-dash" />
+          </button>
+
           <button
             type="button"
             className={`nung-meaw-figure-btn ${isDragging ? 'is-dragging' : ''}`}

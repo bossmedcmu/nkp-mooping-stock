@@ -45,11 +45,11 @@ export default function AboutSection({ lastUpdatedLabel, sourceType }) {
           </div>
 
           <div
-            className="p-3 rounded-4 w-100 w-lg-auto"
+            className="p-3 rounded-4 flex-grow-1 flex-lg-grow-0"
             style={{
               background: 'var(--bg-surface-soft)',
               border: '1px solid var(--border-soft)',
-              minWidth: 270,
+              minWidth: 260,
             }}
           >
             <div className="small text-muted-theme">

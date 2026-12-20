@@ -1,12 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 export default function Navbar({
   username,
-  fiscalYears,
-  selectedFiscalYear,
-  onChangeFiscalYear,
-  datasetMode,
-  onChangeDatasetMode,
   lastUpdatedLabel,
   sourceType,
   remainingMinutes,
@@ -20,12 +15,8 @@ export default function Navbar({
   todayThemeInfo,
   onLogout,
 }) {
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-
-  const hasHeaderFilterActive = selectedFiscalYear !== 'ALL' || datasetMode !== 'ALL';
-
   return (
-    <header className="pastel-navbar sticky-top py-2 px-3 px-lg-4 mb-3 mb-lg-4">
+    <header className="pastel-navbar sticky-top py-2 px-3 px-lg-4 mb-3">
       <div className="container-fluid px-0">
         {/* Compact Mobile Header (< lg) */}
         <div className="d-flex d-lg-none align-items-center justify-content-between gap-2">
@@ -42,7 +33,7 @@ export default function Navbar({
               <i className="bi bi-hospital" />
             </div>
             <div className="min-w-0">
-              <div className="fw-bold font-display text-truncate" style={{ fontSize: '0.94rem' }}>
+              <div className="fw-bold font-display text-truncate" style={{ fontSize: '0.92rem' }}>
                 แดชบอร์ด รพ.สต.
               </div>
               <div className="d-flex align-items-center gap-1" style={{ fontSize: '0.72rem' }}>
@@ -75,19 +66,32 @@ export default function Navbar({
 
             <button
               type="button"
-              className="btn btn-sm btn-pastel-soft px-2 py-1 position-relative"
-              onClick={() => setMobileDrawerOpen((v) => !v)}
-              aria-expanded={mobileDrawerOpen}
-              aria-label="เปิดหรือปิดแถบเครื่องมือ"
-              title="ตัวกรองและเครื่องมือ"
+              className="btn btn-sm btn-pastel-soft px-2 py-1"
+              onClick={onOpenPrint}
+              title="พิมพ์รายงาน A4"
+              aria-label="พิมพ์รายงาน A4"
             >
-              <i className={`bi ${mobileDrawerOpen ? 'bi-x-lg' : 'bi-sliders'}`} />
-              {hasHeaderFilterActive && !mobileDrawerOpen && (
-                <span
-                  className="position-absolute top-0 start-100 translate-middle p-1 bg-danger border border-light rounded-circle"
-                  aria-hidden="true"
-                />
-              )}
+              <i className="bi bi-printer-fill" />
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft px-2 py-1"
+              onClick={onToggleThemePreference}
+              title={`สลับโหมดสี (${todayThemeInfo.name})`}
+              aria-label="สลับโหมดสีตามวัน"
+            >
+              <i className="bi bi-palette2" />
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft px-2 py-1"
+              onClick={onToggleColorMode}
+              title="สลับโหมดสว่าง / โหมดมืด"
+              aria-label="สลับโหมดสว่างหรือมืด"
+            >
+              <i className={`bi ${colorMode === 'dark' ? 'bi-sun-fill' : 'bi-moon-stars-fill'}`} />
             </button>
 
             <button
@@ -101,100 +105,6 @@ export default function Navbar({
             </button>
           </div>
         </div>
-
-        {/* Mobile Collapsible Controls Drawer */}
-        {mobileDrawerOpen && (
-          <div
-            className="d-lg-none mt-2 pt-2 border-top d-flex flex-column gap-2"
-            style={{ borderColor: 'var(--border-soft)' }}
-          >
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-1 small text-muted-theme">
-              <span>
-                <i className="bi bi-clock-history me-1 text-accent" />
-                อัปเดต: <strong>{lastUpdatedLabel}</strong>
-              </span>
-              {sourceType === 'live' && remainingMinutes > 0 && (
-                <span className="badge badge-pastel">ล้างข้อมูลอัตโนมัติใน {remainingMinutes} นาที</span>
-              )}
-            </div>
-
-            <div className="d-flex flex-wrap align-items-center gap-2">
-              <select
-                className="form-select form-select-sm rounded-pill flex-grow-1"
-                value={selectedFiscalYear}
-                onChange={(e) => onChangeFiscalYear(e.target.value)}
-                aria-label="เลือกปีงบประมาณ"
-              >
-                <option value="ALL">ทุกปีงบประมาณ</option>
-                {fiscalYears.map((fy) => (
-                  <option key={fy} value={String(fy)}>
-                    ปีงบประมาณ {fy}
-                  </option>
-                ))}
-              </select>
-
-              <div className="btn-group btn-group-sm" role="group" aria-label="เลือกประเภทข้อมูล">
-                <button
-                  type="button"
-                  className={`btn rounded-start-pill ${
-                    datasetMode === 'ALL' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                  }`}
-                  onClick={() => onChangeDatasetMode('ALL')}
-                >
-                  รวม
-                </button>
-                <button
-                  type="button"
-                  className={`btn ${
-                    datasetMode === 'lab' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                  }`}
-                  onClick={() => onChangeDatasetMode('lab')}
-                >
-                  Lab
-                </button>
-                <button
-                  type="button"
-                  className={`btn rounded-end-pill ${
-                    datasetMode === 'drug' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                  }`}
-                  onClick={() => onChangeDatasetMode('drug')}
-                >
-                  ยา
-                </button>
-              </div>
-            </div>
-
-            <div className="d-flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-pastel-soft flex-grow-1"
-                onClick={() => {
-                  setMobileDrawerOpen(false);
-                  onOpenPrint();
-                }}
-              >
-                <i className="bi bi-printer-fill me-1" />
-                พิมพ์รายงาน A4
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-pastel-soft"
-                onClick={onToggleThemePreference}
-              >
-                <i className="bi bi-palette2 me-1" />
-                {themePreference === 'auto' ? `สี${todayThemeInfo.shortName}` : 'ชมพูอ่อน'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-pastel-soft"
-                onClick={onToggleColorMode}
-                aria-label="สลับโหมดสว่างหรือมืด"
-              >
-                <i className={`bi ${colorMode === 'dark' ? 'bi-sun-fill' : 'bi-moon-stars-fill'}`} />
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Desktop Header (>= lg) */}
         <div className="d-none d-lg-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -244,59 +154,6 @@ export default function Navbar({
 
           {/* Controls */}
           <div className="d-flex flex-wrap align-items-center gap-2">
-            {/* Fiscal Year Filter */}
-            <div className="d-flex align-items-center gap-1">
-              <label htmlFor="fy-select" className="small text-muted-theme d-none d-xl-inline">
-                ปีงบ:
-              </label>
-              <select
-                id="fy-select"
-                className="form-select form-select-sm rounded-pill"
-                style={{ width: 'auto', minWidth: 138 }}
-                value={selectedFiscalYear}
-                onChange={(e) => onChangeFiscalYear(e.target.value)}
-                aria-label="เลือกปีงบประมาณ"
-              >
-                <option value="ALL">ทุกปีงบประมาณ</option>
-                {fiscalYears.map((fy) => (
-                  <option key={fy} value={String(fy)}>
-                    ปีงบประมาณ {fy}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Dataset Mode Filter */}
-            <div className="btn-group btn-group-sm" role="group" aria-label="เลือกประเภทข้อมูล">
-              <button
-                type="button"
-                className={`btn rounded-start-pill ${
-                  datasetMode === 'ALL' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                }`}
-                onClick={() => onChangeDatasetMode('ALL')}
-              >
-                รวม 2 งาน
-              </button>
-              <button
-                type="button"
-                className={`btn ${
-                  datasetMode === 'lab' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                }`}
-                onClick={() => onChangeDatasetMode('lab')}
-              >
-                ส่งตรวจ Lab
-              </button>
-              <button
-                type="button"
-                className={`btn rounded-end-pill ${
-                  datasetMode === 'drug' ? 'btn-pastel-primary' : 'btn-pastel-soft'
-                }`}
-                onClick={() => onChangeDatasetMode('drug')}
-              >
-                เบิกยา
-              </button>
-            </div>
-
             {/* Sync Button */}
             <button
               type="button"
@@ -335,7 +192,7 @@ export default function Navbar({
               title={`สลับโหมดสี (${todayThemeInfo.name})`}
             >
               <i className="bi bi-palette2 me-1" />
-              <span className="d-none d-xl-inline">
+              <span>
                 {themePreference === 'auto' ? `สี${todayThemeInfo.shortName}` : 'ชมพูอ่อน'}
               </span>
             </button>

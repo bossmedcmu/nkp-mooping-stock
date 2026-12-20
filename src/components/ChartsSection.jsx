@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArcElement,
   BarElement,
@@ -25,11 +25,37 @@ ChartJS.register(
   Filler
 );
 
+function ChartEmptyState({ text = 'ไม่มีข้อมูลในเงื่อนไขที่เลือก' }) {
+  return (
+    <div className="h-100 d-flex flex-column align-items-center justify-content-center text-muted-theme small">
+      <i className="bi bi-bar-chart fs-3 opacity-50 mb-1" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
 export default function ChartsSection({
   analytics,
   colorMode,
   onSelectUnit,
 }) {
+  const [isMobileChart, setIsMobileChart] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(max-width: 767.98px)');
+    const handleChange = (e) => setIsMobileChart(e.matches);
+    setIsMobileChart(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
   const textColor = colorMode === 'dark' ? '#f9d5e5' : '#4a304d';
   const gridColor = colorMode === 'dark' ? 'rgba(244,114,182,0.12)' : 'rgba(244,114,182,0.16)';
 
@@ -60,7 +86,7 @@ export default function ChartsSection({
     [textColor, gridColor]
   );
 
-  // 1. Daily / Monthly Trend (use Daily if <= 1 month or show Monthly + Daily)
+  // 1. Monthly Trend
   const monthlyData = useMemo(() => {
     const rows = analytics.byMonth;
     return {
@@ -108,20 +134,25 @@ export default function ChartsSection({
   );
 
   // 3. Entitlement Doughnut
-  const entitlementData = useMemo(() => {
-    const active = analytics.entitlementSummary.filter((e) => e.count > 0);
-    return {
-      labels: active.map((e) => `${e.shortLabel} (${e.pct}%)`),
+  const activeEntitlements = useMemo(
+    () => analytics.entitlementSummary.filter((e) => e.count > 0),
+    [analytics.entitlementSummary]
+  );
+
+  const entitlementData = useMemo(
+    () => ({
+      labels: activeEntitlements.map((e) => `${e.shortLabel} (${e.pct}%)`),
       datasets: [
         {
-          data: active.map((e) => e.count),
-          backgroundColor: active.map((e) => e.color),
+          data: activeEntitlements.map((e) => e.count),
+          backgroundColor: activeEntitlements.map((e) => e.color),
           borderWidth: 2,
           borderColor: colorMode === 'dark' ? '#21192a' : '#ffffff',
         },
       ],
-    };
-  }, [analytics.entitlementSummary, colorMode]);
+    }),
+    [activeEntitlements, colorMode]
+  );
 
   // 4. Daily Trend (chronological)
   const dailyTrendData = useMemo(() => {
@@ -164,8 +195,89 @@ export default function ChartsSection({
     [analytics.byDayOfWeek]
   );
 
+  const hasWeekdayData = analytics.byDayOfWeek.some(
+    (w) => w.labPatients > 0 || w.drugPatients > 0
+  );
+
   return (
     <div className="row g-3 mb-4">
+      {/* Unified 8 Entitlements Summary Grid + Doughnut */}
+      <div className="col-12">
+        <div className="pastel-card p-3 p-md-4">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h3 className="h6 fw-bold mb-0">
+              <i className="bi bi-pie-chart-fill text-accent me-2" />
+              สรุปและสัดส่วนสิทธิการรักษา 8 กลุ่ม
+            </h3>
+            <span className="small text-muted-theme">รวม Lab + เบิกยา</span>
+          </div>
+
+          <div className="row g-3 align-items-center">
+            <div className="col-12 col-lg-5">
+              <div style={{ height: isMobileChart ? 260 : 250 }}>
+                {activeEntitlements.length === 0 ? (
+                  <ChartEmptyState />
+                ) : (
+                  <Doughnut
+                    data={entitlementData}
+                    options={{
+                      responsive: true,
+                      maintainAspectRatio: false,
+                      plugins: {
+                        legend: {
+                          position: isMobileChart ? 'bottom' : 'right',
+                          labels: {
+                            color: textColor,
+                            boxWidth: 12,
+                            padding: 10,
+                            font: { family: 'Noto Sans Thai, sans-serif', size: 11 },
+                          },
+                        },
+                      },
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="col-12 col-lg-7">
+              <div className="row g-2">
+                {analytics.entitlementSummary.map((e) => (
+                  <div className="col-6 col-sm-4 col-md-3" key={e.key}>
+                    <div
+                      className="p-2 rounded-3 h-100"
+                      style={{
+                        background: 'var(--bg-surface-soft)',
+                        border: '1px solid var(--border-soft)',
+                      }}
+                    >
+                      <div className="d-flex align-items-center gap-1 small text-muted-theme text-truncate">
+                        <span
+                          className="rounded-circle d-inline-block"
+                          style={{
+                            width: 8,
+                            height: 8,
+                            backgroundColor: e.color,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span className="text-truncate" title={e.label}>
+                          {e.shortLabel}
+                        </span>
+                      </div>
+                      <div className="fw-bold mt-1">
+                        {e.count.toLocaleString()}{' '}
+                        <span className="small fw-normal text-muted-theme">({e.pct}%)</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Monthly comparison */}
       <div className="col-12 col-lg-7">
         <div className="pastel-card p-3 h-100">
@@ -176,68 +288,11 @@ export default function ChartsSection({
             </h3>
           </div>
           <div style={{ height: 270 }}>
-            <Bar data={monthlyData} options={commonOptions} />
-          </div>
-        </div>
-      </div>
-
-      {/* Entitlement mix */}
-      <div className="col-12 col-lg-5">
-        <div className="pastel-card p-3 h-100">
-          <h3 className="h6 fw-bold mb-2">
-            <i className="bi bi-pie-chart-fill text-accent me-2" />
-            สัดส่วนสิทธิการรักษา 8 กลุ่ม
-          </h3>
-          <div style={{ height: 270 }}>
-            <Doughnut
-              data={entitlementData}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                  legend: {
-                    position: 'right',
-                    labels: {
-                      color: textColor,
-                      boxWidth: 12,
-                      font: { family: 'Noto Sans Thai, sans-serif', size: 11 },
-                    },
-                  },
-                },
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Top 10 Units */}
-      <div className="col-12 col-lg-7">
-        <div className="pastel-card p-3 h-100">
-          <div className="d-flex justify-content-between align-items-center mb-2">
-            <h3 className="h6 fw-bold mb-0">
-              <i className="bi bi-trophy-fill text-accent me-2" />
-              10 อันดับหน่วยบริการที่มีผู้รับบริการสูงสุด (คลิกแท่งกราฟเพื่อดูรายละเอียด)
-            </h3>
-          </div>
-          <div style={{ height: 300 }}>
-            <Bar
-              data={topUnitsData}
-              options={{
-                ...commonOptions,
-                indexAxis: 'y',
-                scales: {
-                  x: { ...commonOptions.scales.x, stacked: true },
-                  y: { ...commonOptions.scales.y, stacked: true },
-                },
-                onClick: (_, elements) => {
-                  if (elements && elements.length > 0 && onSelectUnit) {
-                    const idx = elements[0].index;
-                    const unit = topUnits[idx];
-                    if (unit) onSelectUnit(unit.unitName);
-                  }
-                },
-              }}
-            />
+            {analytics.byMonth.length === 0 ? (
+              <ChartEmptyState />
+            ) : (
+              <Bar data={monthlyData} options={commonOptions} />
+            )}
           </div>
         </div>
       </div>
@@ -249,17 +304,57 @@ export default function ChartsSection({
             <i className="bi bi-calendar2-week-fill text-accent me-2" />
             ความหนาแน่นภาระงานตามวันในสัปดาห์
           </h3>
+          <div style={{ height: 270 }}>
+            {!hasWeekdayData ? (
+              <ChartEmptyState />
+            ) : (
+              <Bar
+                data={weekdayData}
+                options={{
+                  ...commonOptions,
+                  scales: {
+                    x: { ...commonOptions.scales.x, stacked: true },
+                    y: { ...commonOptions.scales.y, stacked: true },
+                  },
+                }}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Top 10 Units */}
+      <div className="col-12">
+        <div className="pastel-card p-3">
+          <div className="d-flex justify-content-between align-items-center mb-2">
+            <h3 className="h6 fw-bold mb-0">
+              <i className="bi bi-trophy-fill text-accent me-2" />
+              10 อันดับหน่วยบริการที่มีผู้รับบริการสูงสุด (คลิกแท่งกราฟเพื่อดูรายละเอียด)
+            </h3>
+          </div>
           <div style={{ height: 300 }}>
-            <Bar
-              data={weekdayData}
-              options={{
-                ...commonOptions,
-                scales: {
-                  x: { ...commonOptions.scales.x, stacked: true },
-                  y: { ...commonOptions.scales.y, stacked: true },
-                },
-              }}
-            />
+            {topUnits.length === 0 ? (
+              <ChartEmptyState />
+            ) : (
+              <Bar
+                data={topUnitsData}
+                options={{
+                  ...commonOptions,
+                  indexAxis: 'y',
+                  scales: {
+                    x: { ...commonOptions.scales.x, stacked: true },
+                    y: { ...commonOptions.scales.y, stacked: true },
+                  },
+                  onClick: (_, elements) => {
+                    if (elements && elements.length > 0 && onSelectUnit) {
+                      const idx = elements[0].index;
+                      const unit = topUnits[idx];
+                      if (unit) onSelectUnit(unit.unitName);
+                    }
+                  },
+                }}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -272,7 +367,11 @@ export default function ChartsSection({
             แนวโน้มยอดผู้รับบริการรายวันตามวันที่ดำเนินการ
           </h3>
           <div style={{ height: 230 }}>
-            <Line data={dailyTrendData} options={commonOptions} />
+            {analytics.byDay.length === 0 ? (
+              <ChartEmptyState />
+            ) : (
+              <Line data={dailyTrendData} options={commonOptions} />
+            )}
           </div>
         </div>
       </div>

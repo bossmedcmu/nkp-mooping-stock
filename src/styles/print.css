@@ -1,5 +1,9 @@
 /* Isolated A4 Portrait & Landscape Print Portal Styles */
 
+body.print-portal-active {
+  overflow: hidden;
+}
+
 .print-portal-overlay {
   position: fixed;
   inset: 0;
@@ -7,7 +11,15 @@
   background: rgba(20, 12, 24, 0.72);
   backdrop-filter: blur(6px);
   overflow-y: auto;
-  padding: 1.25rem;
+  overflow-x: hidden;
+  padding: 0.85rem;
+}
+
+.print-preview-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 1rem;
 }
 
 .print-toolbar-card {
@@ -18,6 +30,37 @@
   border-radius: 1rem;
   padding: 1rem 1.25rem;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
+}
+
+/* Isolate light-surface print toolbar from dark-mode global styles */
+.print-toolbar-card .form-control,
+.print-toolbar-card .form-select {
+  background-color: #ffffff;
+  color: #111827;
+  border-color: #cbd5e1;
+}
+
+.print-toolbar-card .form-control::placeholder {
+  color: #6b7280;
+}
+
+.print-toolbar-card .form-label,
+.print-toolbar-card .form-check-label {
+  color: #374151;
+}
+
+.print-toolbar-card .btn-close {
+  filter: none;
+}
+
+@media (max-width: 575.98px) {
+  .print-portal-overlay {
+    padding: 0.5rem;
+  }
+
+  .print-toolbar-card {
+    padding: 0.75rem 0.9rem;
+  }
 }
 
 .a4-sheet-landscape {
@@ -182,6 +225,11 @@
 
   body.print-portal-active #root {
     display: none !important;
+  }
+
+  .print-preview-scroll {
+    overflow: visible !important;
+    padding-bottom: 0 !important;
   }
 
   .print-portal-overlay {

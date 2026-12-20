@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ENTITLEMENT_FIELDS } from '../utils/dataNormalizer.js';
 import { formatThaiDate, getThaiMonthLabel } from '../utils/thaiTime.js';
 
@@ -247,6 +247,9 @@ function ForecastPanel({ forecast }) {
 }
 
 function EntitlementProfilePanel({ profile }) {
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? profile.units : profile.units.slice(0, 12);
+
   return (
     <SectionCard
       icon="bi-diagram-3"
@@ -256,38 +259,49 @@ function EntitlementProfilePanel({ profile }) {
       {profile.units.length === 0 ? (
         <EmptyNote>ยังไม่มีหน่วยบริการที่มีปริมาณมากพอจะเทียบโปรไฟล์สิทธิ</EmptyNote>
       ) : (
-        <div className="table-responsive">
-          <table className="table table-sm table-pastel align-middle mb-0">
-            <thead>
-              <tr>
-                <th>หน่วยบริการ</th>
-                <th className="text-end">รวม (ราย)</th>
-                <th>สิทธิที่ต่างจากเครือข่ายชัดสุด</th>
-              </tr>
-            </thead>
-            <tbody>
-              {profile.units.slice(0, 12).map((u) => (
-                <tr key={u.unitName}>
-                  <td>{u.unitName}</td>
-                  <td className="text-end">{nf(u.totalPatients)}</td>
-                  <td className="small">
-                    {u.topDeviation ? (
-                      <>
-                        {u.topDeviation.label}{' '}
-                        <span className={u.topDeviation.pp > 0 ? 'text-success' : 'text-danger'}>
-                          {u.topDeviation.pp > 0 ? '+' : ''}
-                          {u.topDeviation.pp} จุด
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-muted-theme">ใกล้ค่าเฉลี่ยเครือข่าย</span>
-                    )}
-                  </td>
+        <>
+          <div className="table-responsive">
+            <table className="table table-sm table-pastel align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>หน่วยบริการ</th>
+                  <th className="text-end">รวม (ราย)</th>
+                  <th>สิทธิที่ต่างจากเครือข่ายชัดสุด</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((u) => (
+                  <tr key={u.unitName}>
+                    <td>{u.unitName}</td>
+                    <td className="text-end">{nf(u.totalPatients)}</td>
+                    <td className="small">
+                      {u.topDeviation ? (
+                        <>
+                          {u.topDeviation.label}{' '}
+                          <span className={u.topDeviation.pp > 0 ? 'text-success' : 'text-danger'}>
+                            {u.topDeviation.pp > 0 ? '+' : ''}
+                            {u.topDeviation.pp} จุด
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-muted-theme">ใกล้ค่าเฉลี่ยเครือข่าย</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {profile.units.length > 12 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft mt-2"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? 'ย่อรายการ' : `แสดงทั้งหมด ${profile.units.length} หน่วย`}
+            </button>
+          )}
+        </>
       )}
       <div className="small text-muted-theme mt-2">
         {ENTITLEMENT_FIELDS.map((f) => `${f.shortLabel} ${profile.networkShare[f.key]}%`).join(' · ')}
@@ -296,7 +310,7 @@ function EntitlementProfilePanel({ profile }) {
   );
 }
 
-function UnitMixPanel({ mix }) {
+export function UnitMixPanel({ mix }) {
   return (
     <SectionCard
       icon="bi-shuffle"
@@ -379,6 +393,9 @@ function DrugModeTrendPanel({ trend }) {
 }
 
 function QualityScorePanel({ score }) {
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? score.units : score.units.slice(0, 15);
+
   return (
     <SectionCard
       icon="bi-clipboard-check"
@@ -388,38 +405,52 @@ function QualityScorePanel({ score }) {
       {score.units.length === 0 ? (
         <EmptyNote>ยังไม่มีข้อมูลพอให้คิดคะแนน</EmptyNote>
       ) : (
-        <div className="table-responsive">
-          <table className="table table-sm table-pastel align-middle mb-0">
-            <thead>
-              <tr>
-                <th>หน่วยบริการ</th>
-                <th className="text-end">คะแนน</th>
-                <th className="text-end">ยอดไม่ตรง</th>
-                <th className="text-end">ล่าช้า</th>
-                <th className="text-end">ซ้ำ</th>
-                <th className="text-end">ยอดขาด</th>
-              </tr>
-            </thead>
-            <tbody>
-              {score.units.slice(0, 15).map((u) => (
-                <tr key={u.unitName}>
-                  <td>{u.unitName}</td>
-                  <td className="text-end fw-bold">{u.score}</td>
-                  <td className="text-end">{u.parts.mismatch}</td>
-                  <td className="text-end">{u.parts.delayed}</td>
-                  <td className="text-end">{u.parts.duplicate}</td>
-                  <td className="text-end">{u.parts.missingTotal}</td>
+        <>
+          <div className="table-responsive">
+            <table className="table table-sm table-pastel align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>หน่วยบริการ</th>
+                  <th className="text-end">คะแนน</th>
+                  <th className="text-end">ยอดไม่ตรง</th>
+                  <th className="text-end">ล่าช้า</th>
+                  <th className="text-end">ซ้ำ</th>
+                  <th className="text-end">ยอดขาด</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((u) => (
+                  <tr key={u.unitName}>
+                    <td>{u.unitName}</td>
+                    <td className="text-end fw-bold">{u.score}</td>
+                    <td className="text-end">{u.parts.mismatch}</td>
+                    <td className="text-end">{u.parts.delayed}</td>
+                    <td className="text-end">{u.parts.duplicate}</td>
+                    <td className="text-end">{u.parts.missingTotal}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {score.units.length > 15 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft mt-2"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? 'ย่อรายการ' : `แสดงทั้งหมด ${score.units.length} หน่วย`}
+            </button>
+          )}
+        </>
       )}
     </SectionCard>
   );
 }
 
 function DuplicatesPanel({ duplicates }) {
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? duplicates.groups : duplicates.groups.slice(0, 15);
+
   return (
     <SectionCard
       icon="bi-copy"
@@ -432,48 +463,77 @@ function DuplicatesPanel({ duplicates }) {
           ไม่พบแถวที่เข้าข่ายบันทึกซ้ำในรอบที่เลือก
         </div>
       ) : (
-        <div className="table-responsive">
-          <table className="table table-sm table-pastel align-middle mb-0">
-            <thead>
-              <tr>
-                <th>วันที่</th>
-                <th>หน่วยบริการ</th>
-                <th>ลักษณะบริการ</th>
-                <th className="text-end">ยอด</th>
-                <th className="text-end">จำนวนแถว</th>
-                <th className="text-end">ห่างกัน (นาที)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {duplicates.groups.slice(0, 15).map((g) => (
-                <tr key={`${g.unitName}-${g.operationDate}-${g.total}`}>
-                  <td className="text-nowrap">{formatThaiDate(g.operationDate, true)}</td>
-                  <td>{g.unitName}</td>
-                  <td className="small">{g.serviceMode}</td>
-                  <td className="text-end">{nf(g.total)}</td>
-                  <td className="text-end">{g.count}</td>
-                  <td className="text-end">{g.spreadMinutes === null ? '-' : nf(g.spreadMinutes)}</td>
+        <>
+          <div className="table-responsive">
+            <table className="table table-sm table-pastel align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>วันที่</th>
+                  <th>หน่วยบริการ</th>
+                  <th>ลักษณะบริการ</th>
+                  <th className="text-end">ยอด</th>
+                  <th className="text-end">จำนวนแถว</th>
+                  <th className="text-end">ห่างกัน (นาที)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((g) => (
+                  <tr key={`${g.unitName}-${g.operationDate}-${g.serviceMode}-${g.total}`}>
+                    <td className="text-nowrap">{formatThaiDate(g.operationDate, true)}</td>
+                    <td>{g.unitName}</td>
+                    <td className="small">{g.serviceMode}</td>
+                    <td className="text-end">{nf(g.total)}</td>
+                    <td className="text-end">{g.count}</td>
+                    <td className="text-end">{g.spreadMinutes === null ? '-' : nf(g.spreadMinutes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {duplicates.groups.length > 15 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft mt-2"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? 'ย่อรายการ' : `แสดงทั้งหมด ${duplicates.groups.length} กลุ่ม`}
+            </button>
+          )}
+        </>
       )}
     </SectionCard>
   );
 }
 
-export default function AdvancedAnalyticsPanels({ analytics }) {
+export default function AdvancedAnalyticsPanels({ analytics, subView = 'all' }) {
+  const showTrends = subView === 'all' || subView === 'trends';
+  const showStructure = subView === 'all' || subView === 'structure';
+  const showQuality = subView === 'all' || subView === 'quality';
+
   return (
     <div className="mb-3">
-      <PrescriberPanel mix={analytics.prescriberMix} />
-      <YoyPanel yoy={analytics.yoy} />
-      <ForecastPanel forecast={analytics.forecast} />
-      <EntitlementProfilePanel profile={analytics.unitEntitlementProfile} />
-      <UnitMixPanel mix={analytics.unitMix} />
-      <DrugModeTrendPanel trend={analytics.drugModeTrend} />
-      <QualityScorePanel score={analytics.unitQualityScore} />
-      <DuplicatesPanel duplicates={analytics.deepAnalytics.dataQuality.duplicates} />
+      {showTrends && (
+        <>
+          <YoyPanel yoy={analytics.yoy} />
+          <ForecastPanel forecast={analytics.forecast} />
+          <DrugModeTrendPanel trend={analytics.drugModeTrend} />
+        </>
+      )}
+
+      {showStructure && (
+        <>
+          <PrescriberPanel mix={analytics.prescriberMix} />
+          <EntitlementProfilePanel profile={analytics.unitEntitlementProfile} />
+          {subView === 'all' && <UnitMixPanel mix={analytics.unitMix} />}
+        </>
+      )}
+
+      {showQuality && (
+        <>
+          <QualityScorePanel score={analytics.unitQualityScore} />
+          <DuplicatesPanel duplicates={analytics.deepAnalytics.dataQuality.duplicates} />
+        </>
+      )}
     </div>
   );
 }

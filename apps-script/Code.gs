@@ -41,6 +41,11 @@ const TOKEN_TTL_SECONDS = 60 * 60;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_SECONDS = 60 * 60;
 const DEFAULT_ITERATIONS = 5000;
+const MIN_ITERATIONS = 1000;
+const MAX_ITERATIONS = 50000;
+const MAX_USERNAME_LENGTH = 128;
+const MAX_PASSWORD_LENGTH = 256;
+const TOKEN_FORMAT_RE = /^[0-9a-f]{64}$/i;
 
 function doPost(e) {
   let payload;
@@ -54,21 +59,43 @@ function doPost(e) {
   try {
     if (action === 'login') return handleLogin(payload);
     if (action === 'data') return handleDataRequest(payload);
+    if (action === 'logout') return handleLogout(payload);
     return jsonResponse({ ok: false, error: 'unknown-action' });
   } catch (err) {
+    Logger.log('doPost error: ' + String(err && err.message ? err.message : err));
     // ไม่คาย stack หรือรายละเอียดระบบออกไปฝั่งผู้ใช้
     return jsonResponse({ ok: false, error: 'server-error' });
   }
 }
 
 function doGet() {
-  return jsonResponse({ ok: true, status: 'Primary Care Support API ready' });
+  return jsonResponse({ ok: true });
 }
 
 function parsePayload(e) {
   const raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
   const parsed = JSON.parse(raw);
   return parsed && typeof parsed === 'object' ? parsed : {};
+}
+
+function resolveIterations(rawValue) {
+  const parsed = Number(rawValue || DEFAULT_ITERATIONS);
+  if (!Number.isFinite(parsed)) return DEFAULT_ITERATIONS;
+  return Math.min(MAX_ITERATIONS, Math.max(MIN_ITERATIONS, Math.floor(parsed)));
+}
+
+function sanitizeReadError(err, label) {
+  const msg = String(err && err.message ? err.message : err);
+  Logger.log(label + ' read error: ' + msg);
+  return msg.indexOf('sheet-not-found') === 0 ? 'sheet-not-found' : 'read-error';
+}
+
+function handleLogout(payload) {
+  const token = String(payload && payload.token ? payload.token : '');
+  if (TOKEN_FORMAT_RE.test(token)) {
+    CacheService.getScriptCache().remove('tok:' + token);
+  }
+  return jsonResponse({ ok: true });
 }
 
 function handleLogin(payload) {
@@ -88,7 +115,12 @@ function handleLogin(payload) {
 
     const username = String(payload.username || '').trim().toLowerCase();
     const password = String(payload.password || '');
-    if (!username || !password) {
+    if (
+      !username ||
+      !password ||
+      username.length > MAX_USERNAME_LENGTH ||
+      password.length > MAX_PASSWORD_LENGTH
+    ) {
       return jsonResponse({ ok: false, error: 'invalid' });
     }
 
@@ -99,7 +131,7 @@ function handleLogin(payload) {
       return jsonResponse({ ok: false, error: 'unconfigured' });
     }
 
-    const iterations = Number(props.getProperty('AUTH_ITERATIONS') || DEFAULT_ITERATIONS);
+    const iterations = resolveIterations(props.getProperty('AUTH_ITERATIONS'));
     const userOk = constantTimeEqual(hashWithIterations(salt + ':' + username, iterations), expectedUser);
     const passOk = constantTimeEqual(hashWithIterations(salt + ':' + password, iterations), expectedPass);
 
@@ -124,6 +156,7 @@ function handleLogin(payload) {
       ok: true,
       token: token,
       expiresAt: Date.now() + TOKEN_TTL_SECONDS * 1000,
+      expiresInSeconds: TOKEN_TTL_SECONDS,
     });
   } finally {
     lock.releaseLock();
@@ -132,7 +165,7 @@ function handleLogin(payload) {
 
 function handleDataRequest(payload) {
   const token = String(payload.token || '');
-  if (!token) return jsonResponse({ ok: false, error: 'unauthorized' });
+  if (!TOKEN_FORMAT_RE.test(token)) return jsonResponse({ ok: false, error: 'unauthorized' });
 
   const owner = CacheService.getScriptCache().get('tok:' + token);
   if (!owner) return jsonResponse({ ok: false, error: 'unauthorized' });
@@ -153,7 +186,7 @@ function handleDataRequest(payload) {
       });
       sourceMeta.labCount = labResult.length;
     } catch (err) {
-      sourceMeta.labError = String(err && err.message ? err.message : 'read-error');
+      sourceMeta.labError = sanitizeReadError(err, src.label + ' [lab]');
     }
 
     try {
@@ -165,7 +198,7 @@ function handleDataRequest(payload) {
       });
       sourceMeta.drugCount = drugResult.length;
     } catch (err) {
-      sourceMeta.drugError = String(err && err.message ? err.message : 'read-error');
+      sourceMeta.drugError = sanitizeReadError(err, src.label + ' [drug]');
     }
 
     sources.push(sourceMeta);
@@ -204,15 +237,32 @@ function readSheetByGid(spreadsheetId, targetGid, fiscalYearHint) {
   const values = targetSheet.getDataRange().getValues();
   if (!values || values.length < 2) return [];
 
-  const headers = values[0].map(function (h) {
+  const rawHeaders = values[0].map(function (h) {
     return String(h || '').replace(/\s+/g, ' ').trim();
+  });
+  const usedHeaders = {};
+  const headers = rawHeaders.map(function (h) {
+    if (!h) return '';
+    if (!Object.prototype.hasOwnProperty.call(usedHeaders, h)) {
+      usedHeaders[h] = 1;
+      return h;
+    }
+    let idx = usedHeaders[h] + 1;
+    let candidate = h + '_' + idx;
+    while (Object.prototype.hasOwnProperty.call(usedHeaders, candidate)) {
+      idx += 1;
+      candidate = h + '_' + idx;
+    }
+    usedHeaders[h] = idx;
+    usedHeaders[candidate] = 1;
+    return candidate;
   });
 
   const rows = [];
   for (let r = 1; r < values.length; r++) {
     const rowArr = values[r];
     const hasAnyValue = rowArr.some(function (cell) {
-      return cell !== '' && cell !== null && cell !== undefined;
+      return cell !== null && cell !== undefined && String(cell).trim() !== '';
     });
     if (!hasAnyValue) continue;
 
@@ -262,13 +312,13 @@ function constantTimeEqual(a, b) {
 }
 
 /**
- * ใช้ครั้งเดียวตอนตั้งค่า: ใส่นามแฝงใน SHEET_USERNAME / SHEET_PASSWORD แล้วรันฟังก์ชันนี้ใน Apps Script
+ * ใช้ครั้งเดียวตอนตั้งค่า: ใส่ชื่อผู้ใช้และรหัสผ่านใน SETUP_USERNAME / SETUP_PASSWORD แล้วรันฟังก์ชันนี้ใน Apps Script
  * นำผลไปวางใน Script Properties (ห้ามเก็บรหัสผ่านจริงไว้ในโค้ดหรือในแชท)
  */
 function buildSetupHashes() {
   const props = PropertiesService.getScriptProperties();
   const salt = props.getProperty('AUTH_SALT');
-  const iterations = Number(props.getProperty('AUTH_ITERATIONS') || DEFAULT_ITERATIONS);
+  const iterations = resolveIterations(props.getProperty('AUTH_ITERATIONS'));
   const username = String(props.getProperty('SETUP_USERNAME') || '').trim().toLowerCase();
   const password = String(props.getProperty('SETUP_PASSWORD') || '');
   if (!salt || !username || !password) {
@@ -276,6 +326,7 @@ function buildSetupHashes() {
   }
   Logger.log('APP_USERNAME_HASH=' + hashWithIterations(salt + ':' + username, iterations));
   Logger.log('APP_PASSWORD_HASH=' + hashWithIterations(salt + ':' + password, iterations));
+  props.deleteProperty('SETUP_USERNAME');
   props.deleteProperty('SETUP_PASSWORD');
 }
 

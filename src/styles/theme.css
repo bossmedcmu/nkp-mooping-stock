@@ -127,11 +127,19 @@
 html,
 body {
   min-height: 100%;
+  overflow-x: clip;
   font-family: var(--font-body);
   color: var(--text-main);
   background: var(--bg-gradient);
   background-attachment: fixed;
   transition: background 0.35s ease, color 0.25s ease;
+}
+
+@media (max-width: 991.98px) {
+  html,
+  body {
+    background-attachment: scroll;
+  }
 }
 
 h1,
@@ -248,12 +256,64 @@ h6,
   white-space: nowrap;
 }
 
+.table-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--bg-surface-solid);
+  box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.08);
+}
+
+.table-pastel thead th.table-sticky-col {
+  z-index: 3;
+  background-color: var(--bg-surface-soft);
+}
+
+.table-hover > tbody > tr:hover > .table-sticky-col {
+  background-color: var(--bg-surface-soft);
+}
+
+.table-sticky-col-wrap {
+  max-width: 190px;
+  min-width: 130px;
+}
+
+.meaw-minimize-corner-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-secondary);
+  background: var(--bg-surface-solid);
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+  z-index: 8;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.meaw-minimize-corner-btn:hover {
+  background: var(--accent-primary);
+  color: #ffffff;
+}
+
 .form-select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
   white-space: nowrap;
   padding-right: 2.25rem;
+}
+
+.form-select::picker-icon {
+  display: none;
 }
 
 [data-color-mode='dark'] .form-control,
@@ -762,5 +822,26 @@ h6,
   .meaw-cloud-bubble {
     max-width: 220px;
     font-size: 0.82rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meaw-pose-sit,
+  .meaw-pose-peek,
+  .meaw-pose-play,
+  .meaw-pose-roll,
+  .meaw-pose-sleep,
+  .meaw-pose-happy,
+  .meaw-pose-drag,
+  .meaw-pose-excited,
+  .meaw-zzz-float span,
+  .meaw-hearts-float span,
+  .meaw-treat-float,
+  .meaw-toy-ball,
+  .meaw-cloud-bubble,
+  .login-hero-cat,
+  .nung-meaw-mover {
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -117,6 +117,12 @@ function toPlausibleCeYear(rawYear) {
   return year >= PLAUSIBLE_CE_MIN && year <= PLAUSIBLE_CE_MAX ? year : null;
 }
 
+function isValidCalendarDate(year, month, day) {
+  if (year === null || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
 /**
  * แปลงสตริงวันที่ (YYYY-MM-DD หรือ YYYY-MM-DD HH:mm:ss) เป็น { year, month, day }
  */
@@ -128,7 +134,7 @@ export function parseDateString(dateStr) {
     const year = toPlausibleCeYear(Number(match[1]));
     const month = Number(match[2]);
     const day = Number(match[3]);
-    if (year !== null && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (isValidCalendarDate(year, month, day)) {
       return { year, month, day };
     }
   }
@@ -138,7 +144,7 @@ export function parseDateString(dateStr) {
     const day = Number(slashMatch[1]);
     const month = Number(slashMatch[2]);
     const year = toPlausibleCeYear(Number(slashMatch[3]));
-    if (year !== null && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (isValidCalendarDate(year, month, day)) {
       return { year, month, day };
     }
   }
@@ -230,7 +236,15 @@ export function formatThaiMonthYear(yearCe, monthNum, shortMonth = true) {
 
 export function formatThaiDateTime(dateOrIso) {
   if (!dateOrIso) return 'ยังไม่มีข้อมูลการดึงล่าสุด';
-  const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
+  let normalized = dateOrIso;
+  if (typeof dateOrIso === 'string') {
+    const trimmed = dateOrIso.trim();
+    const offsetLessMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/);
+    if (offsetLessMatch) {
+      normalized = `${offsetLessMatch[1]}T${offsetLessMatch[2]}+07:00`;
+    }
+  }
+  const d = normalized instanceof Date ? normalized : new Date(normalized);
   if (Number.isNaN(d.getTime())) return String(dateOrIso);
   const p = getBangkokDateParts(d);
   const pad = (n) => String(n).padStart(2, '0');

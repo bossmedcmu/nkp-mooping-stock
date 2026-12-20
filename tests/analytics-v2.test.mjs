@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 import { normalizeAllData } from '../src/utils/dataNormalizer.js';
 import { computeAnalytics } from '../src/utils/analyticsEngine.js';
+import { buildDuplicateGroups } from '../src/utils/analyticsAdvanced.js';
 import { parseCsvToRowObjects, SAMPLE_DRUG_CSV, SAMPLE_LAB_CSV } from './fixtures.mjs';
 
 /** สร้างแถวดิบของชีทเบิกยาตามหัวคอลัมน์จริง 14 ช่อง */
@@ -88,7 +89,8 @@ test('ปีพิมพ์ผิดในประทับเวลาไม�
   ]);
 
   assert.equal(drugRecords[0].dataFlags.invalidTimestamp, true);
-  assert.equal(drugRecords[0].lagDays, 0);
+  assert.equal(drugRecords[0].hasValidLag, false);
+  assert.equal(drugRecords[0].lagDays, null);
 });
 
 test('แถวที่ทั้งสองวันที่ใช้ไม่ได้ถูกนับเป็น dropped ไม่หายเงียบ', () => {
@@ -172,4 +174,123 @@ test('บล็อกวิเคราะห์ใหม่คืนค่า�
   assert.equal(a.prescriberMix.trackedFrom, '2026-12-09');
   assert.equal(a.prescriberMix.trackedRows, 0);
   assert.equal(a.prescriberMix.trackedPatients, 0);
+});
+
+test('timeliness ยกเว้นแถวที่ lag เป็น null หรือติดลบออกจากทั้งตัวเศษและตัวส่วน', () => {
+  const { allRecords } = normalizeDrug([
+    drugRow({ ts: '2026-11-06 10:00:00', op: '2026-11-06', ucNkp: '1' }), // lag 0
+    drugRow({ ts: '2026-11-08 10:00:00', op: '2026-11-06', ucNkp: '1' }), // lag 2
+    drugRow({ ts: '', op: '2026-11-06', ucNkp: '1' }), // invalid/missing lag (null)
+    drugRow({ ts: '2026-11-05 10:00:00', op: '2026-11-06', ucNkp: '1' }), // lag -1
+  ]);
+
+  const a = computeAnalytics(allRecords, {});
+  const dq = a.deepAnalytics.dataQuality;
+
+  assert.equal(dq.validTimelinessCount, 2);
+  assert.equal(dq.missingLagCount, 1);
+  assert.equal(dq.negativeLagCount, 1);
+  assert.equal(dq.onTimeSameDayCount, 1);
+  assert.equal(dq.onTimeSameDayPct, 50);
+  assert.equal(dq.onTimeWithin1DayCount, 1);
+  assert.equal(dq.onTimeWithin1DayPct, 50);
+  assert.equal(dq.avgLagDays, 1);
+});
+
+test('buildDuplicateGroups แยก Lab/Drug และคืน spreadMinutes=null เมื่อประทับเวลาคนละวัน', () => {
+  const labDrugSame = [
+    {
+      id: 'lab-1',
+      datasetType: 'lab',
+      unitName: 'รพ.สต.ทดสอบ',
+      operationDate: '2026-11-06',
+      serviceMode: 'ไม่ระบุ',
+      total: 5,
+      timestamp: '2026-11-06 09:00:00',
+    },
+    {
+      id: 'drug-1',
+      datasetType: 'drug',
+      unitName: 'รพ.สต.ทดสอบ',
+      operationDate: '2026-11-06',
+      serviceMode: 'ไม่ระบุ',
+      total: 5,
+      timestamp: '2026-11-06 09:05:00',
+    },
+  ];
+  assert.equal(buildDuplicateGroups(labDrugSame).groups.length, 0);
+
+  const crossDateDup = [
+    {
+      id: 'drug-1',
+      datasetType: 'drug',
+      unitName: 'รพ.สต.ทดสอบ',
+      operationDate: '2026-11-06',
+      serviceMode: 'ไม่ระบุ',
+      total: 5,
+      timestamp: '2026-11-06 09:00:00',
+    },
+    {
+      id: 'drug-2',
+      datasetType: 'drug',
+      unitName: 'รพ.สต.ทดสอบ',
+      operationDate: '2026-11-06',
+      serviceMode: 'ไม่ระบุ',
+      total: 5,
+      timestamp: '2026-11-07 09:10:00',
+    },
+  ];
+  const dupRes = buildDuplicateGroups(crossDateDup);
+  assert.equal(dupRes.groups.length, 1);
+  assert.equal(dupRes.groups[0].spreadMinutes, null);
+});
+
+test('YoY byUnit เทียบช่วงเดือนเดียวกัน และ Forecast คิดเดือนที่ผ่านจริงพร้อม zero-fill', () => {
+  const { allRecords } = normalizeDrug([
+    // FY 2569: ต.ค. (10) = 10, ธ.ค. (12) = 50 (ไม่อยู่ใน FY 2570)
+    drugRow({ ts: '2025-10-05 09:00:00', op: '2025-10-05', unit: 'รพ.สต.A', ucNkp: '10' }),
+    drugRow({ ts: '2025-12-05 09:00:00', op: '2025-12-05', unit: 'รพ.สต.A', ucNkp: '50' }),
+    // FY 2570: ต.ค. (10) = 15, มีช่องว่าง พ.ย. (11), ธ.ค. (12) = 15 -> monthsElapsed = 3
+    drugRow({ ts: '2026-10-05 09:00:00', op: '2026-10-05', unit: 'รพ.สต.A', ucNkp: '15' }),
+    drugRow({ ts: '2026-12-05 09:00:00', op: '2026-12-05', unit: 'รพ.สต.A', ucNkp: '15' }),
+  ]);
+
+  const a = computeAnalytics(allRecords, {});
+  // FY 2570 has months 10 and 12 (15 + 15 = 30), FY 2569 same period has 10 + 50 = 60
+  const unitA = a.yoy.byUnit.find((u) => u.unitName === 'รพ.สต.A');
+  assert.equal(unitA.currentPatients, 30);
+  assert.equal(unitA.prevPatients, 60);
+
+  // Sparse-month forecast: only 1 month in FY 2570 after filtering unit B
+  const { allRecords: sparseRecords } = normalizeDrug([
+    drugRow({ ts: '2025-10-05 09:00:00', op: '2025-10-05', unit: 'รพ.สต.B', ucNkp: '10' }),
+    drugRow({ ts: '2025-11-05 09:00:00', op: '2025-11-05', unit: 'รพ.สต.B', ucNkp: '100' }),
+    drugRow({ ts: '2026-10-05 09:00:00', op: '2026-10-05', unit: 'รพ.สต.B', ucNkp: '20' }),
+    drugRow({ ts: '2026-12-05 09:00:00', op: '2026-12-05', unit: 'รพ.สต.B', ucNkp: '10' }),
+  ]);
+  // Test YoY same-period excludes prev FY month 11 (Nov) which is absent in FY 2570
+  const aSparse = computeAnalytics(sparseRecords, {});
+  const unitB = aSparse.yoy.byUnit.find((u) => u.unitName === 'รพ.สต.B');
+  assert.equal(unitB.currentPatients, 30);
+  assert.equal(unitB.prevPatients, 10);
+  assert.equal(unitB.pct, 200);
+
+  // Forecast elapsed months = 3 (Oct=1, Nov=2 gap filled with 0, Dec=3)
+  assert.equal(aSparse.forecast.monthsElapsed, 3);
+  assert.equal(aSparse.forecast.remainingMonths, 9);
+  assert.equal(aSparse.forecast.runRateTotal, 120); // (30 / 3) * 12
+});
+
+test('prescriber.byMode นับ other เข้าตัวส่วนสอดคล้องกับ staffPct', () => {
+  const { allRecords } = normalizeDrug([
+    drugRow({ ts: '2026-12-09 10:00:00', op: '2026-12-09', prescriber: 'แพทย์ Staff', ucNkp: '1' }),
+    drugRow({ ts: '2026-12-09 10:05:00', op: '2026-12-09', prescriber: '', ucNkp: '1' }),
+    drugRow({ ts: '2026-12-09 10:10:00', op: '2026-12-09', prescriber: 'แพทย์อื่น', ucNkp: '1' }),
+    drugRow({ ts: '2026-12-09 10:15:00', op: '2026-12-09', prescriber: 'แพทย์อื่น', ucNkp: '1' }),
+  ]);
+
+  const a = computeAnalytics(allRecords, {});
+  assert.equal(a.prescriberMix.staffPct, 25);
+  assert.equal(a.prescriberMix.byMode.postal.other, 2);
+  assert.equal(a.prescriberMix.byMode.postal.staffPct, 25);
 });

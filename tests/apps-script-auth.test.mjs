@@ -23,9 +23,10 @@ function hashWithIterations(text, iterations) {
   return bytes.toString('hex');
 }
 
-function createAppsScriptEnv(initialProperties = {}) {
+function createAppsScriptEnv(initialProperties = {}, options = {}) {
   const properties = new Map(Object.entries(initialProperties));
   const cache = new Map();
+  const logs = [];
 
   const sandbox = {
     JSON,
@@ -35,6 +36,7 @@ function createAppsScriptEnv(initialProperties = {}) {
     Array,
     String,
     Number,
+    RegExp,
     isNaN,
     PropertiesService: {
       getScriptProperties: () => ({
@@ -47,6 +49,7 @@ function createAppsScriptEnv(initialProperties = {}) {
       getScriptCache: () => ({
         put: (key, value) => cache.set(key, value),
         get: (key) => (cache.has(key) ? cache.get(key) : null),
+        remove: (key) => cache.delete(key),
       }),
     },
     LockService: {
@@ -70,7 +73,7 @@ function createAppsScriptEnv(initialProperties = {}) {
         return output;
       },
     },
-    SpreadsheetApp: {
+    SpreadsheetApp: options.spreadsheetApp || {
       openById: () => ({
         getSheets: () => [
           {
@@ -80,7 +83,10 @@ function createAppsScriptEnv(initialProperties = {}) {
         ],
       }),
     },
-    Logger: { log() {} },
+    Logger: { log: (msg) => logs.push(String(msg)) },
+    __logs: logs,
+    __properties: properties,
+    __cache: cache,
   };
 
   vm.createContext(sandbox);
@@ -89,17 +95,20 @@ function createAppsScriptEnv(initialProperties = {}) {
 }
 
 const SALT = 'test-salt';
-const ITERATIONS = 5;
+const ITERATIONS = 1000;
 const USERNAME = 'somchai';
 const PASSWORD = 'correct-horse-battery';
 
-function configuredEnv() {
-  return createAppsScriptEnv({
-    AUTH_SALT: SALT,
-    AUTH_ITERATIONS: String(ITERATIONS),
-    APP_USERNAME_HASH: hashWithIterations(`${SALT}:${USERNAME}`, ITERATIONS),
-    APP_PASSWORD_HASH: hashWithIterations(`${SALT}:${PASSWORD}`, ITERATIONS),
-  });
+function configuredEnv(options = {}) {
+  return createAppsScriptEnv(
+    {
+      AUTH_SALT: SALT,
+      AUTH_ITERATIONS: String(ITERATIONS),
+      APP_USERNAME_HASH: hashWithIterations(`${SALT}:${USERNAME}`, ITERATIONS),
+      APP_PASSWORD_HASH: hashWithIterations(`${SALT}:${PASSWORD}`, ITERATIONS),
+    },
+    options
+  );
 }
 
 function call(fn) {
@@ -166,4 +175,121 @@ test('Apps Script: action ที่ไม่รู้จักไม่คืน
     env.doPost({ postData: { contents: JSON.stringify({ action: 'dump' }) } })
   );
   assert.deepEqual(res, { ok: false, error: 'unknown-action' });
+});
+
+test('Apps Script: doPost คืน bad-request เมื่อ JSON ไม่ถูกต้อง และ doGet คืนแบบย่อ', () => {
+  const env = configuredEnv();
+
+  const bad = call(() => env.doPost({ postData: { contents: '{invalid-json' } }));
+  assert.deepEqual(bad, { ok: false, error: 'bad-request' });
+
+  const health = call(() => env.doGet());
+  assert.deepEqual(health, { ok: true });
+});
+
+test('Apps Script: ยังไม่ตั้งค่า Script Properties คืน unconfigured', () => {
+  const env = createAppsScriptEnv({});
+
+  const res = call(() => env.handleLogin({ username: USERNAME, password: PASSWORD }));
+  assert.deepEqual(res, { ok: false, error: 'unconfigured' });
+});
+
+test('Apps Script: login คืน expiresInSeconds และ logout เพิกถอน token ได้ทันที', () => {
+  const env = configuredEnv();
+
+  const login = call(() => env.handleLogin({ username: USERNAME, password: PASSWORD }));
+  assert.equal(login.ok, true);
+  assert.equal(login.expiresInSeconds, 3600);
+  assert.match(login.token, /^[0-9a-f]{64}$/i);
+
+  const logout = call(() =>
+    env.doPost({ postData: { contents: JSON.stringify({ action: 'logout', token: login.token }) } })
+  );
+  assert.deepEqual(logout, { ok: true });
+
+  const afterLogout = call(() => env.handleDataRequest({ token: login.token }));
+  assert.deepEqual(afterLogout, { ok: false, error: 'unauthorized' });
+});
+
+test('Apps Script: ปฏิเสธ username/password ยาวเกินกำหนด และ token รูปแบบผิด', () => {
+  const env = configuredEnv();
+
+  const longUser = call(() =>
+    env.handleLogin({ username: 'a'.repeat(129), password: PASSWORD })
+  );
+  assert.deepEqual(longUser, { ok: false, error: 'invalid' });
+
+  const longPass = call(() =>
+    env.handleLogin({ username: USERNAME, password: 'p'.repeat(257) })
+  );
+  assert.deepEqual(longPass, { ok: false, error: 'invalid' });
+
+  const badToken = call(() => env.handleDataRequest({ token: 'x'.repeat(300) }));
+  assert.deepEqual(badToken, { ok: false, error: 'unauthorized' });
+});
+
+test('Apps Script: sourceMeta ปิดบังรายละเอียด error ของชีทและบันทึกไว้ใน Logger', () => {
+  const env = configuredEnv({
+    spreadsheetApp: {
+      openById: () => {
+        throw new Error('Sensitive internal spreadsheet failure id=secret-123');
+      },
+    },
+  });
+
+  const login = call(() => env.handleLogin({ username: USERNAME, password: PASSWORD }));
+  const data = call(() => env.handleDataRequest({ token: login.token }));
+  assert.equal(data.ok, true);
+  assert.equal(data.sources[0].labError, 'read-error');
+  assert.equal(data.sources[0].drugError, 'read-error');
+  assert.ok(env.__logs.some((line) => line.includes('secret-123')));
+});
+
+test('Apps Script: handleDataRequest คืน sheet-not-found แบบไม่หลุด gid', () => {
+  const env = configuredEnv({
+    spreadsheetApp: {
+      openById: () => ({
+        getSheets: () => [
+          {
+            getSheetId: () => 999999,
+            getDataRange: () => ({ getValues: () => [] }),
+          },
+        ],
+      }),
+    },
+  });
+
+  const login = call(() => env.handleLogin({ username: USERNAME, password: PASSWORD }));
+  const data = call(() => env.handleDataRequest({ token: login.token }));
+  assert.equal(data.sources[0].labError, 'sheet-not-found');
+  assert.equal(data.sources[0].drugError, 'sheet-not-found');
+  assert.ok(!JSON.stringify(data.sources).includes('1888082617'));
+});
+
+test('Apps Script: readSheetByGid ข้ามแถวที่มีแต่ช่องว่างและจัดการชื่อคอลัมน์ซ้ำได้', () => {
+  const env = configuredEnv({
+    spreadsheetApp: {
+      openById: () => ({
+        getSheets: () => [
+          {
+            getSheetId: () => 19318404,
+            getDataRange: () => ({
+              getValues: () => [
+                ['หน่วยบริการ', 'จำนวน', 'จำนวน', 'จำนวน_2'],
+                ['   ', '', '  ', null],
+                ['รพ.สต. ก', '10', '20', '30'],
+              ],
+            }),
+          },
+        ],
+      }),
+    },
+  });
+
+  const rows = env.readSheetByGid('dummy-id', 19318404, '2570');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]['หน่วยบริการ'], 'รพ.สต. ก');
+  assert.equal(rows[0]['จำนวน'], '10');
+  assert.equal(rows[0]['จำนวน_2'], '20');
+  assert.equal(rows[0]['จำนวน_2_2'], '30');
 });

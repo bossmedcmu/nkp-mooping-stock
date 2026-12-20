@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { formatThaiDate, getThaiMonthLabel } from '../utils/thaiTime.js';
 
 const nf = (n) => Number(n || 0).toLocaleString('th-TH');
@@ -9,14 +9,27 @@ const STATUS_LABEL = {
   ok: { text: 'ปกติ', cls: 'bg-success-subtle text-success-emphasis' },
 };
 
-export default function CoverageSection({ analytics }) {
-  const [showAll, setShowAll] = useState(false);
+export default function CoverageSection({ analytics, onSelectUnit }) {
+  const [showAllCoverage, setShowAllCoverage] = useState(false);
+  const [showAllYearly, setShowAllYearly] = useState(false);
   const coverage = analytics.coverage;
   const yearly = analytics.yearlyCycle;
 
   const overdue = coverage.units.filter((u) => u.status === 'overdue');
   const slow = coverage.units.filter((u) => u.status === 'slow');
-  const listed = showAll ? coverage.units : coverage.units.slice(0, 15);
+  const listed = showAllCoverage ? coverage.units : coverage.units.slice(0, 15);
+
+  const sortedYearly = useMemo(
+    () =>
+      yearly.units
+        .slice()
+        .sort(
+          (a, b) =>
+            Number(b.overdue) - Number(a.overdue) || Number(b.doneThisFy) - Number(a.doneThisFy)
+        ),
+    [yearly.units]
+  );
+  const displayedYearly = showAllYearly ? sortedYearly : sortedYearly.slice(0, 20);
 
   return (
     <div className="mb-4">
@@ -46,7 +59,7 @@ export default function CoverageSection({ analytics }) {
           <table className="table table-sm table-hover table-pastel align-middle mb-0">
             <thead>
               <tr>
-                <th>หน่วยบริการ</th>
+                <th className="table-sticky-col table-sticky-col-wrap">หน่วยบริการ</th>
                 <th className="text-center">สถานะ</th>
                 <th className="text-end">ครั้ง</th>
                 <th className="text-end">ห่างกันเฉลี่ย (วัน)</th>
@@ -58,8 +71,27 @@ export default function CoverageSection({ analytics }) {
               {listed.map((u) => {
                 const status = STATUS_LABEL[u.status] || STATUS_LABEL.ok;
                 return (
-                  <tr key={u.unitName}>
-                    <td>{u.unitName}</td>
+                  <tr
+                    key={u.unitName}
+                    style={{ cursor: onSelectUnit ? 'pointer' : 'default' }}
+                    onClick={() => onSelectUnit && onSelectUnit(u.unitName)}
+                  >
+                    <td className="table-sticky-col table-sticky-col-wrap">
+                      {onSelectUnit ? (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-start text-decoration-none fw-semibold text-accent"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectUnit(u.unitName);
+                          }}
+                        >
+                          {u.unitName}
+                        </button>
+                      ) : (
+                        u.unitName
+                      )}
+                    </td>
                     <td className="text-center">
                       <span className={`badge rounded-pill ${status.cls}`}>{status.text}</span>
                     </td>
@@ -78,25 +110,10 @@ export default function CoverageSection({ analytics }) {
           <button
             type="button"
             className="btn btn-sm btn-pastel-soft mt-2"
-            onClick={() => setShowAll((v) => !v)}
+            onClick={() => setShowAllCoverage((v) => !v)}
           >
-            {showAll ? 'ย่อรายการ' : `ดูทั้งหมด ${coverage.units.length} หน่วย`}
+            {showAllCoverage ? 'ย่อรายการ' : `แสดงทั้งหมด ${coverage.units.length} หน่วย`}
           </button>
-        )}
-
-        {(coverage.labWithoutDrug.length > 0 || coverage.drugWithoutLab.length > 0) && (
-          <div className="mt-3 small">
-            {coverage.labWithoutDrug.length > 0 && (
-              <div className="mb-1">
-                <strong>มีข้อมูล Lab แต่ไม่มีข้อมูลเบิกยา:</strong> {coverage.labWithoutDrug.join(', ')}
-              </div>
-            )}
-            {coverage.drugWithoutLab.length > 0 && (
-              <div>
-                <strong>มีข้อมูลเบิกยา แต่ไม่มีข้อมูล Lab:</strong> {coverage.drugWithoutLab.join(', ')}
-              </div>
-            )}
-          </div>
         )}
       </div>
 
@@ -119,25 +136,41 @@ export default function CoverageSection({ analytics }) {
         {yearly.units.length === 0 ? (
           <div className="small text-muted-theme">ยังไม่มีข้อมูลการส่งตรวจทางห้องปฏิบัติการในรอบที่เลือก</div>
         ) : (
-          <div className="table-responsive">
-            <table className="table table-sm table-pastel align-middle mb-0">
-              <thead>
-                <tr>
-                  <th>หน่วยบริการ</th>
-                  <th className="text-center">ปีนี้</th>
-                  <th>ส่งล่าสุด</th>
-                  <th className="text-center">เดือนที่เคยส่ง (ปีก่อน)</th>
-                  <th className="text-center">สถานะ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {yearly.units
-                  .slice()
-                  .sort((a, b) => Number(b.overdue) - Number(a.overdue) || Number(b.doneThisFy) - Number(a.doneThisFy))
-                  .slice(0, 20)
-                  .map((u) => (
-                    <tr key={u.unitName}>
-                      <td>{u.unitName}</td>
+          <>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover table-pastel align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th className="table-sticky-col table-sticky-col-wrap">หน่วยบริการ</th>
+                    <th className="text-center">ปีนี้</th>
+                    <th>ส่งล่าสุด</th>
+                    <th className="text-center">เดือนที่เคยส่ง (ปีก่อน)</th>
+                    <th className="text-center">สถานะ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedYearly.map((u) => (
+                    <tr
+                      key={u.unitName}
+                      style={{ cursor: onSelectUnit ? 'pointer' : 'default' }}
+                      onClick={() => onSelectUnit && onSelectUnit(u.unitName)}
+                    >
+                      <td className="table-sticky-col table-sticky-col-wrap">
+                        {onSelectUnit ? (
+                          <button
+                            type="button"
+                            className="btn btn-link btn-sm p-0 text-start text-decoration-none fw-semibold text-accent"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectUnit(u.unitName);
+                            }}
+                          >
+                            {u.unitName}
+                          </button>
+                        ) : (
+                          u.unitName
+                        )}
+                      </td>
                       <td className="text-center">
                         {u.doneThisFy ? (
                           <i className="bi bi-check2-circle text-success" title="ส่งแล้ว" />
@@ -160,9 +193,20 @@ export default function CoverageSection({ analytics }) {
                       </td>
                     </tr>
                   ))}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+
+            {sortedYearly.length > 20 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-pastel-soft mt-2"
+                onClick={() => setShowAllYearly((v) => !v)}
+              >
+                {showAllYearly ? 'ย่อรายการ' : `แสดงทั้งหมด ${sortedYearly.length} หน่วย`}
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

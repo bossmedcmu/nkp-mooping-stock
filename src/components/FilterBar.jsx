@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ENTITLEMENT_FIELDS } from '../utils/dataNormalizer.js';
 import { getThaiMonthLabel } from '../utils/thaiTime.js';
 
 const FISCAL_MONTH_OPTIONS = [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export default function FilterBar({
+  fiscalYears = [],
+  selectedFiscalYear = 'ALL',
+  onChangeFiscalYear,
+  datasetMode = 'ALL',
+  onChangeDatasetMode,
   quarter,
   onChangeQuarter,
   month,
@@ -23,25 +28,146 @@ export default function FilterBar({
 }) {
   const [expanded, setExpanded] = useState(false);
 
+  const activeChips = useMemo(() => {
+    const chips = [];
+    if (datasetMode !== 'ALL') {
+      chips.push({
+        id: 'mode',
+        label: datasetMode === 'lab' ? 'งาน: ส่งตรวจ Lab' : 'งาน: เบิกยา',
+        onRemove: () => onChangeDatasetMode && onChangeDatasetMode('ALL'),
+      });
+    }
+    if (quarter !== 'ALL') {
+      chips.push({
+        id: 'quarter',
+        label: `ไตรมาส ${quarter}`,
+        onRemove: () => onChangeQuarter('ALL'),
+      });
+    }
+    if (month !== 'ALL') {
+      chips.push({
+        id: 'month',
+        label: `เดือน${getThaiMonthLabel(month, true)}`,
+        onRemove: () => onChangeMonth('ALL'),
+      });
+    }
+    if (dateStart) {
+      chips.push({
+        id: 'dateStart',
+        label: `ตั้งแต่ ${dateStart}`,
+        onRemove: () => onChangeDateStart(''),
+      });
+    }
+    if (dateEnd) {
+      chips.push({
+        id: 'dateEnd',
+        label: `ถึง ${dateEnd}`,
+        onRemove: () => onChangeDateEnd(''),
+      });
+    }
+    if (serviceMode !== 'ALL') {
+      chips.push({
+        id: 'serviceMode',
+        label: `บริการ: ${serviceMode}`,
+        onRemove: () => onChangeServiceMode('ALL'),
+      });
+    }
+    if (entitlementKey !== 'ALL') {
+      const found = ENTITLEMENT_FIELDS.find((f) => f.key === entitlementKey);
+      chips.push({
+        id: 'entitlement',
+        label: `สิทธิ: ${found ? found.shortLabel : entitlementKey}`,
+        onRemove: () => onChangeEntitlementKey('ALL'),
+      });
+    }
+    return chips;
+  }, [
+    datasetMode,
+    quarter,
+    month,
+    dateStart,
+    dateEnd,
+    serviceMode,
+    entitlementKey,
+    onChangeDatasetMode,
+    onChangeQuarter,
+    onChangeMonth,
+    onChangeDateStart,
+    onChangeDateEnd,
+    onChangeServiceMode,
+    onChangeEntitlementKey,
+  ]);
+
   return (
     <div className="pastel-card p-2 p-md-3 mb-3">
+      {/* Primary Always-Visible Row */}
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <button
-          type="button"
-          className="btn btn-sm btn-pastel-soft d-flex align-items-center gap-2"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-        >
-          <i className="bi bi-funnel-fill" />
-          <span>ตัวกรองข้อมูลเชิงลึก</span>
-          {activeFilterCount > 0 && (
-            <span className="badge rounded-pill bg-danger text-white">{activeFilterCount}</span>
-          )}
-          <i className={`bi ${expanded ? 'bi-chevron-up' : 'bi-chevron-down'} small`} />
-        </button>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          {/* Fiscal Year */}
+          <select
+            id="filter-fy"
+            className="form-select form-select-sm rounded-pill"
+            style={{ width: 'auto', minWidth: 148 }}
+            value={selectedFiscalYear}
+            onChange={(e) => onChangeFiscalYear && onChangeFiscalYear(e.target.value)}
+            aria-label="เลือกปีงบประมาณ"
+          >
+            <option value="ALL">ทุกปีงบประมาณ</option>
+            {fiscalYears.map((fy) => (
+              <option key={fy} value={String(fy)}>
+                ปีงบประมาณ {fy}
+              </option>
+            ))}
+          </select>
 
-        <div className="d-flex align-items-center gap-2">
-          {activeFilterCount > 0 && (
+          {/* Dataset Mode */}
+          <div className="d-flex flex-wrap gap-1" role="group" aria-label="เลือกประเภทข้อมูล">
+            <button
+              type="button"
+              className={`btn btn-sm px-3 ${
+                datasetMode === 'ALL' ? 'btn-pastel-primary' : 'btn-pastel-soft'
+              }`}
+              onClick={() => onChangeDatasetMode && onChangeDatasetMode('ALL')}
+            >
+              ทั้งหมด
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm px-3 ${
+                datasetMode === 'lab' ? 'btn-pastel-primary' : 'btn-pastel-soft'
+              }`}
+              onClick={() => onChangeDatasetMode && onChangeDatasetMode('lab')}
+            >
+              Lab
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm px-3 ${
+                datasetMode === 'drug' ? 'btn-pastel-primary' : 'btn-pastel-soft'
+              }`}
+              onClick={() => onChangeDatasetMode && onChangeDatasetMode('drug')}
+            >
+              เบิกยา
+            </button>
+          </div>
+        </div>
+
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-pastel-soft d-flex align-items-center gap-2"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+          >
+            <i className="bi bi-funnel-fill" />
+            <span>ตัวกรองเพิ่มเติม</span>
+            {activeFilterCount > 0 && (
+              <span className="badge rounded-pill bg-danger text-white">{activeFilterCount}</span>
+            )}
+            <i className={`bi ${expanded ? 'bi-chevron-up' : 'bi-chevron-down'} small`} />
+          </button>
+
+          {(activeFilterCount > 0 || datasetMode !== 'ALL') && (
             <button
               type="button"
               className="btn btn-sm btn-outline-secondary rounded-pill px-3"
@@ -51,16 +177,32 @@ export default function FilterBar({
               ล้างตัวกรอง
             </button>
           )}
-          <span className="small text-muted-theme d-none d-sm-inline">
-            {expanded
-              ? 'กรองตามไตรมาส เดือน ช่วงวันที่ ลักษณะบริการ และสิทธิ'
-              : activeFilterCount > 0
-                ? `กำลังใช้ตัวกรองเพิ่มเติม ${activeFilterCount} เงื่อนไข`
-                : 'คลิกเพื่อกรองช่วงวันที่ ไตรมาส หรือสิทธิเฉพาะ'}
-          </span>
         </div>
       </div>
 
+      {/* Active Filter Chips */}
+      {activeChips.length > 0 && (
+        <div className="d-flex flex-wrap align-items-center gap-1 mt-2">
+          {activeChips.map((chip) => (
+            <span
+              key={chip.id}
+              className="badge badge-pastel d-inline-flex align-items-center gap-1 px-2 py-1"
+              style={{ fontSize: '0.75rem' }}
+            >
+              <span>{chip.label}</span>
+              <button
+                type="button"
+                className="btn-close"
+                style={{ fontSize: '0.52rem' }}
+                aria-label={`ลบตัวกรอง ${chip.label}`}
+                onClick={chip.onRemove}
+              />
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Collapsible Row 2 */}
       {expanded && (
         <div className="row g-2 mt-2 pt-2 border-top" style={{ borderColor: 'var(--border-soft)' }}>
           <div className="col-6 col-md-4 col-xl-2">

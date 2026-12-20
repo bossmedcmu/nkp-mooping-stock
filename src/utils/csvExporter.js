@@ -93,10 +93,10 @@ export function buildRawRecordsCsv(records = []) {
     r.prescribedBy || '',
     PRESCRIBER_SOURCE_LABEL[r.prescriberSource] || '',
     ...ENTITLEMENT_FIELDS.map((f) => r.entitlements?.[f.key] || 0),
-    r.total,
+    r.dataFlags?.missingReportedTotal ? '' : r.reportedTotal,
     r.computedTotal,
     r.hasMismatch ? r.reportedTotal - r.computedTotal : 0,
-    r.lagDays,
+    r.lagDays === null || r.lagDays === undefined ? '' : r.lagDays,
   ]);
 
   return toCsvLines(headers, rows);

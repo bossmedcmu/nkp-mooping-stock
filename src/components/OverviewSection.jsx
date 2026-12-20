@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function OverviewSection({ summary, entitlementSummary, labModes, drugModes }) {
+export default function OverviewSection({ summary, labModes, drugModes }) {
   const kpiCards = [
     {
       title: 'ผู้รับบริการรวมทั้งหมด',
@@ -41,7 +41,7 @@ export default function OverviewSection({ summary, entitlementSummary, labModes,
   ];
 
   return (
-    <div className="mb-4">
+    <div className="mb-3">
       {/* KPI Grid */}
       <div className="row g-3 mb-3">
         {kpiCards.map((card) => (
@@ -68,78 +68,43 @@ export default function OverviewSection({ summary, entitlementSummary, labModes,
         ))}
       </div>
 
-      {/* Sub-strip: 8 Entitlements & Service Modes quick pills */}
-      <div className="row g-3">
-        <div className="col-12 col-lg-7">
-          <div className="pastel-card p-3 h-100">
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <h2 className="h6 fw-bold mb-0">
-                <i className="bi bi-pie-chart-fill text-accent me-2" />
-                สรุปตามสิทธิการรักษา 8 กลุ่ม
-              </h2>
-              <span className="small text-muted-theme">รวม Lab + ยา</span>
-            </div>
-            <div className="row g-2">
-              {entitlementSummary.map((e) => (
-                <div className="col-6 col-sm-4 col-md-3" key={e.key}>
-                  <div
-                    className="p-2 rounded-3 h-100"
-                    style={{ background: 'var(--bg-surface-soft)', border: '1px solid var(--border-soft)' }}
-                  >
-                    <div className="d-flex align-items-center gap-1 small text-muted-theme text-truncate">
-                      <span
-                        className="rounded-circle d-inline-block"
-                        style={{ width: 8, height: 8, backgroundColor: e.color, flexShrink: 0 }}
-                      />
-                      <span className="text-truncate" title={e.label}>
-                        {e.shortLabel}
-                      </span>
-                    </div>
-                    <div className="fw-bold mt-1">
-                      {e.count.toLocaleString()}{' '}
-                      <span className="small fw-normal text-muted-theme">({e.pct}%)</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+      {/* Service Modes quick pills */}
+      <div className="pastel-card p-3">
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <h2 className="h6 fw-bold mb-0">
+            <i className="bi bi-diagram-3-fill text-accent me-2" />
+            สัดส่วนลักษณะการให้บริการ
+          </h2>
+          <span className="small text-muted-theme">เฉลี่ยทั้งเครือข่าย {summary.avgPatientsPerSession} ราย/ครั้ง</span>
         </div>
-
-        <div className="col-12 col-lg-5">
-          <div className="pastel-card p-3 h-100">
-            <h2 className="h6 fw-bold mb-2">
-              <i className="bi bi-diagram-3-fill text-accent me-2" />
-              สัดส่วนลักษณะการให้บริการ
-            </h2>
-            <div className="mb-2">
-              <div className="small fw-semibold text-accent mb-1">การส่งสิ่งส่งตรวจ (Lab)</div>
-              {labModes.length === 0 ? (
-                <div className="small text-muted-theme">- ไม่มีข้อมูล -</div>
-              ) : (
-                <div className="d-flex flex-wrap gap-2">
-                  {labModes.map((m) => (
-                    <span key={m.mode} className="badge badge-pastel px-3 py-2">
-                      {m.mode}: <strong>{m.patients.toLocaleString()}</strong> ราย ({m.sessions} ครั้ง)
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div>
-              <div className="small fw-semibold text-accent mb-1">ลักษณะการรับยา รพ.สต.</div>
-              {drugModes.length === 0 ? (
-                <div className="small text-muted-theme">- ไม่มีข้อมูล -</div>
-              ) : (
-                <div className="d-flex flex-wrap gap-2">
-                  {drugModes.map((m) => (
-                    <span key={m.mode} className="badge badge-pastel px-3 py-2">
-                      {m.mode}: <strong>{m.patients.toLocaleString()}</strong> ราย ({m.sessions} ครั้ง)
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+        <div className="row g-3">
+          <div className="col-12 col-md-6">
+            <div className="small fw-semibold text-accent mb-1">การส่งสิ่งส่งตรวจ (Lab)</div>
+            {labModes.length === 0 ? (
+              <div className="small text-muted-theme">- ไม่มีข้อมูล -</div>
+            ) : (
+              <div className="d-flex flex-wrap gap-2">
+                {labModes.map((m) => (
+                  <span key={m.mode} className="badge badge-pastel px-3 py-2">
+                    {m.mode}: <strong>{m.patients.toLocaleString()}</strong> ราย ({m.sessions} ครั้ง)
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="col-12 col-md-6">
+            <div className="small fw-semibold text-accent mb-1">ลักษณะการรับยา รพ.สต.</div>
+            {drugModes.length === 0 ? (
+              <div className="small text-muted-theme">- ไม่มีข้อมูล -</div>
+            ) : (
+              <div className="d-flex flex-wrap gap-2">
+                {drugModes.map((m) => (
+                  <span key={m.mode} className="badge badge-pastel px-3 py-2">
+                    {m.mode}: <strong>{m.patients.toLocaleString()}</strong> ราย ({m.sessions} ครั้ง)
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

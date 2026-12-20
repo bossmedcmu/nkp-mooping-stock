@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import NungMeawFigure from './NungMeawFigure.jsx';
 import { playMeowSound } from '../utils/nungMeawBrain.js';
 import {
   getRateLimitStatus,
-  isDevFallbackMode,
   verifyCredentials,
 } from '../utils/authCrypto.js';
 
@@ -25,9 +24,29 @@ export default function LoginPage({
   const [loading, setLoading] = useState(false);
   const [loginPoseIdx, setLoginPoseIdx] = useState(0);
   const [loginHearts, setLoginHearts] = useState(false);
+  const [rateStatus, setRateStatus] = useState(() => getRateLimitStatus());
 
-  const devMode = isDevFallbackMode();
-  const rateStatus = getRateLimitStatus();
+  useEffect(() => {
+    if (!rateStatus.locked) return undefined;
+    const timer = setInterval(() => {
+      const next = getRateLimitStatus();
+      setRateStatus(next);
+      if (!next.locked) {
+        setErrorMsg('');
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [rateStatus.locked]);
+
+  function formatCountdown(totalSeconds) {
+    const sec = Math.max(0, Math.ceil(totalSeconds || 0));
+    if (sec >= 60) {
+      const mins = Math.floor(sec / 60);
+      const rem = sec % 60;
+      return rem > 0 ? `${mins} นาที ${rem} วินาที` : `${mins} นาที`;
+    }
+    return `${sec} วินาที`;
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -36,11 +55,14 @@ export default function LoginPage({
     try {
       const result = await verifyCredentials(username, password);
       if (result.ok) {
+        setRateStatus({ locked: false, remainingSeconds: 0, count: 0 });
         onLoginSuccess(result.session);
       } else {
+        setRateStatus(getRateLimitStatus());
         setErrorMsg(result.message || 'ไม่สามารถเข้าสู่ระบบได้');
       }
     } catch {
+      setRateStatus(getRateLimitStatus());
       setErrorMsg('เกิดข้อผิดพลาดในการตรวจสอบข้อมูล กรุณาลองใหม่อีกครั้ง');
     } finally {
       setLoading(false);
@@ -113,10 +135,10 @@ export default function LoginPage({
           </div>
         )}
 
-        {rateStatus.locked && !errorMsg && (
+        {rateStatus.locked && (
           <div className="alert alert-warning py-2 px-3 rounded-4 small mb-3" role="alert">
             <i className="bi bi-hourglass-split me-2" />
-            กรุณารอ {rateStatus.remainingSeconds} วินาทีก่อนลองใหม่อีกครั้ง
+            กรุณารอ {formatCountdown(rateStatus.remainingSeconds)} ก่อนลองใหม่อีกครั้ง
           </div>
         )}
 
@@ -174,7 +196,7 @@ export default function LoginPage({
           <button
             type="submit"
             className="btn btn-pastel-primary w-100 py-2"
-            disabled={loading}
+            disabled={loading || rateStatus.locked}
           >
             {loading ? (
               <>
@@ -189,12 +211,6 @@ export default function LoginPage({
             )}
           </button>
         </form>
-
-        {devMode && (
-          <div className="mt-3 p-2 rounded-4 text-center small text-muted-theme" style={{ background: 'var(--accent-soft)' }}>
-            โหมดทดสอบในเครื่อง: ชื่อผู้ใช้ <strong>admin</strong> / รหัสผ่าน <strong>1234</strong>
-          </div>
-        )}
       </div>
       <div className="py-2" />
     </div>

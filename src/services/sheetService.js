@@ -10,6 +10,19 @@ import { formatThaiDateTime, getBangkokNowIso } from '../utils/thaiTime.js';
 const SESSION_CACHE_KEY = 'nkp_pcu_session_data_v2';
 const LEGACY_LOCAL_CACHE_KEY = 'nkp_pcu_cached_data_v1';
 export const DATA_CACHE_TTL_MS = 60 * 60 * 1000; // 60 นาที
+const DATA_FETCH_TIMEOUT_MS = 45 * 1000; // 45 วินาที
+
+function mapDataApiError(code) {
+  switch (code) {
+    case 'bad-request':
+    case 'unknown-action':
+      return 'คำขอดึงข้อมูลไม่ถูกต้อง กรุณารีเฟรชหน้าเว็บแล้วลองใหม่อีกครั้ง';
+    case 'server-error':
+      return 'ระบบแหล่งข้อมูลขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้งภายหลัง';
+    default:
+      return 'การตรวจสอบสิทธิ์ดึงข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+  }
+}
 
 export function isLiveSyncConfigured() {
   return Boolean(String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim());
@@ -91,7 +104,7 @@ export function loadInitialDataset() {
   return createEmptyDataset();
 }
 
-export async function fetchAndStoreLiveDataset() {
+export async function fetchAndStoreLiveDataset({ signal } = {}) {
   const url = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
 
   if (!url) {
@@ -112,19 +125,66 @@ export async function fetchAndStoreLiveDataset() {
     };
   }
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify({ action: 'data', token: session.token }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`ไม่สามารถเชื่อมต่อแหล่งข้อมูลได้ (รหัสสถานะ ${response.status})`);
+  if (signal && signal.aborted) {
+    return {
+      ok: false,
+      aborted: true,
+      message: 'ยกเลิกการดึงข้อมูลแล้ว',
+    };
   }
 
-  const payload = await response.json();
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, DATA_FETCH_TIMEOUT_MS);
+
+  const handleExternalAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', handleExternalAbort, { once: true });
+  }
+
+  let response;
+  let payload;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({ action: 'data', token: session.token }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      if (timedOut) {
+        throw new Error('การดึงข้อมูลใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง');
+      }
+      return {
+        ok: false,
+        aborted: true,
+        message: 'ยกเลิกการดึงข้อมูลแล้ว',
+      };
+    }
+    throw new Error('ไม่สามารถเชื่อมต่อแหล่งข้อมูลได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', handleExternalAbort);
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error('บริการแหล่งข้อมูลไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง');
+  }
+
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('รูปแบบข้อมูลที่ได้รับไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+  }
+
   if (!payload || !payload.ok) {
     if (payload && payload.error === 'unauthorized') {
       return {
@@ -133,7 +193,7 @@ export async function fetchAndStoreLiveDataset() {
         message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่',
       };
     }
-    throw new Error(payload?.error || 'การตรวจสอบสิทธิ์ดึงข้อมูลไม่สำเร็จ');
+    throw new Error(mapDataApiError(payload && payload.error));
   }
 
   const labRaw = Array.isArray(payload.labRows) ? payload.labRows : [];

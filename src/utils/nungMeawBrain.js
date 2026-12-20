@@ -182,7 +182,7 @@ export function answerMascotQuestion(rawQuery, analytics, context = {}) {
   const byUnit = analytics?.byUnit || [];
   const byMonth = analytics?.byMonth || [];
   const byDay = analytics?.byDay || [];
-  const byWeekday = analytics?.byWeekday || [];
+  const byWeekday = analytics?.byDayOfWeek || [];
   const entitlementSummary = analytics?.entitlementSummary || [];
   const recs = analytics?.insights?.recommendations || [];
   const pareto = analytics?.deepAnalytics?.paretoSummary;
@@ -270,12 +270,12 @@ export function answerMascotQuestion(rawQuery, analytics, context = {}) {
     });
     if (specific) {
       return {
-        text: `สิทธิ "${specific.label}" มีจำนวน ${specific.total.toLocaleString()} ราย คิดเป็น ${specific.pct}% ของยอดรวมทั้งหมดในตัวกรองนี้`,
+        text: `สิทธิ "${specific.label}" มีจำนวน ${(specific.count || 0).toLocaleString()} ราย คิดเป็น ${specific.pct}% ของยอดรวมทั้งหมดในตัวกรองนี้`,
       };
     }
     const topEnt = entitlementSummary[0];
     return {
-      text: `สิทธิอันดับ 1 คือ "${topEnt?.label || '-'}" จำนวน ${(topEnt?.total || 0).toLocaleString()} ราย (${topEnt?.pct || 0}%) และกลุ่มเปราะบาง (ผู้พิการ/ผู้สูงอายุ/อนุเคราะห์) รวม ${(summary.vulnerablePatients || 0).toLocaleString()} ราย`,
+      text: `สิทธิอันดับ 1 คือ "${topEnt?.label || '-'}" จำนวน ${(topEnt?.count || 0).toLocaleString()} ราย (${topEnt?.pct || 0}%) และกลุ่มเปราะบาง (ผู้พิการ/ผู้สูงอายุ/อนุเคราะห์) รวม ${(summary.vulnerablePatients || 0).toLocaleString()} ราย`,
     };
   }
 

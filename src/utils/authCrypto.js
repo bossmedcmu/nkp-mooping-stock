@@ -1,22 +1,20 @@
 /**
- * ระบบยืนยันตัวตนฝั่งผู้ใช้โดยเทียบค่า Salted SHA-256 Hash ที่สร้างในขั้นตอน Build
- * ไม่เก็บ Username/Password จริงไว้ในโค้ด
+ * ระบบยืนยันตัวตนผ่านบริการหลังบ้าน (Google Apps Script) และจัดการเซสชันใน sessionStorage
+ * ไม่เก็บ Username/Password จริงหรือค่าแฮชใดไว้ในไฟล์ฝั่งเบราว์เซอร์
  */
 
 const SESSION_KEY = 'nkp_pcu_auth_session_v1';
 const ATTEMPT_KEY = 'nkp_pcu_auth_attempts_v1';
 // ที่อยู่บริการตรวจรหัส (ตรวจฝั่งเซิร์ฟเวอร์เท่านั้น) — ไม่เก็บคีย์หรือแฮชใดไว้ในไฟล์ที่ส่งให้เบราว์เซอร์
 const AUTH_ENDPOINT = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 ชั่วโมง
+const SESSION_TTL_MS = 60 * 60 * 1000; // 60 นาที (สอดคล้องกับอายุ token ฝั่งเซิร์ฟเวอร์)
+const LOGIN_TIMEOUT_MS = 25 * 1000; // 25 วินาที
+const LOGOUT_TIMEOUT_MS = 5 * 1000; // 5 วินาที
 const MAX_ATTEMPTS = 5;
 const COOLDOWN_MS = 30 * 1000; // 30 วินาที
 
 export function isAuthConfigured() {
   return Boolean(AUTH_ENDPOINT);
-}
-
-export function isDevFallbackMode() {
-  return false;
 }
 
 export function getRateLimitStatus() {
@@ -48,6 +46,22 @@ function recordFailedAttempt() {
       JSON.stringify({
         count: lockedUntil ? 0 : nextCount,
         lockedUntil,
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function recordServerLockout(seconds) {
+  const sec = Number(seconds);
+  if (!Number.isFinite(sec) || sec <= 0) return;
+  try {
+    sessionStorage.setItem(
+      ATTEMPT_KEY,
+      JSON.stringify({
+        count: 0,
+        lockedUntil: Date.now() + sec * 1000,
       })
     );
   } catch {
@@ -90,25 +104,54 @@ export async function verifyCredentials(usernameInput, passwordInput) {
   }
 
   let payload = null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGIN_TIMEOUT_MS);
   try {
     const response = await fetch(AUTH_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action: 'login', username: normalizedUser, password }),
+      signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`status ${response.status}`);
-    payload = await response.json();
-  } catch {
+    if (!response.ok) {
+      return {
+        ok: false,
+        reason: 'network',
+        message: 'บริการเข้าสู่ระบบไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง',
+      };
+    }
+    try {
+      payload = await response.json();
+    } catch {
+      return {
+        ok: false,
+        reason: 'network',
+        message: 'รูปแบบการตอบกลับจากระบบไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง',
+      };
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      return {
+        ok: false,
+        reason: 'timeout',
+        message: 'การเชื่อมต่อใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง',
+      };
+    }
     return {
       ok: false,
       reason: 'network',
-      message: 'เชื่อมต่อบริการเข้าสู่ระบบไม่ได้ กรุณาลองใหม่อีกครั้ง',
+      message: 'เชื่อมต่อบริการเข้าสู่ระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
     };
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!payload || !payload.ok) {
     if (payload && payload.error === 'locked') {
       const seconds = Number(payload.retryAfterSeconds || 0);
+      if (seconds > 0) {
+        recordServerLockout(seconds);
+      }
       return {
         ok: false,
         reason: 'locked',
@@ -132,11 +175,23 @@ export async function verifyCredentials(usernameInput, passwordInput) {
   }
 
   resetFailedAttempts();
+  const now = Date.now();
+  const expiresInSeconds = Number(payload.expiresInSeconds);
+  let expiresAt;
+  if (Number.isFinite(expiresInSeconds) && expiresInSeconds > 0) {
+    expiresAt = now + expiresInSeconds * 1000;
+  } else {
+    const serverExpiresAt = Number(payload.expiresAt);
+    expiresAt =
+      Number.isFinite(serverExpiresAt) && serverExpiresAt > now
+        ? serverExpiresAt
+        : now + SESSION_TTL_MS;
+  }
   const session = {
     username: normalizedUser,
     token: payload.token,
-    loggedInAt: Date.now(),
-    expiresAt: Number(payload.expiresAt) || Date.now() + SESSION_TTL_MS,
+    loggedInAt: now,
+    expiresAt,
   };
   try {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
@@ -144,6 +199,25 @@ export async function verifyCredentials(usernameInput, passwordInput) {
     // ignore
   }
   return { ok: true, session };
+}
+
+export async function logoutSession(token) {
+  const cleanToken = String(token || '').trim();
+  if (!AUTH_ENDPOINT || !cleanToken) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
+  try {
+    await fetch(AUTH_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'logout', token: cleanToken }),
+      signal: controller.signal,
+    });
+  } catch {
+    // การเพิกถอนโทเค็นฝั่งเซิร์ฟเวอร์เป็นแบบ best-effort เพื่อไม่ให้ขวางการออกจากระบบในเครื่อง
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function getActiveSession() {

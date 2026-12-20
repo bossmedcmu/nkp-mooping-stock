@@ -688,7 +688,9 @@ function buildDeepAnalytics({
   // 7. Data Quality & Timeliness
   let onTimeSameDayCount = 0;
   let onTimeWithin1DayCount = 0;
+  let validTimelinessCount = 0;
   let missingTotalCount = 0;
+  let missingLagCount = 0;
   let totalLagDays = 0;
   let maxLagDays = 0;
   const lagUnitMap = new Map();
@@ -697,19 +699,13 @@ function buildDeepAnalytics({
   const negativeLagRecords = [];
 
   for (const r of filtered) {
-    const rawLag = r.lagDays || 0;
-    const effectiveLag = rawLag < 0 ? 0 : rawLag;
-    if (rawLag < 0) negativeLagRecords.push(r);
     if (r.dataFlags?.missingReportedTotal) missingTotalCount += 1;
-    if (rawLag === 0) onTimeSameDayCount += 1;
-    if (rawLag >= 0 && rawLag <= 1) onTimeWithin1DayCount += 1;
-    totalLagDays += effectiveLag;
-    if (effectiveLag > maxLagDays) maxLagDays = effectiveLag;
 
     if (!lagUnitMap.has(r.unitName)) {
       lagUnitMap.set(r.unitName, {
         unitName: r.unitName,
         sessions: 0,
+        timelinessSessions: 0,
         totalLag: 0,
         maxLagDays: 0,
         delayedSessions: 0,
@@ -718,13 +714,33 @@ function buildDeepAnalytics({
     }
     const lu = lagUnitMap.get(r.unitName);
     lu.sessions += 1;
-    lu.totalLag += effectiveLag;
-    if (effectiveLag > lu.maxLagDays) lu.maxLagDays = effectiveLag;
-    if (effectiveLag > 1) {
-      lu.delayedSessions += 1;
-      delayedRecords.push(r);
-    } else if (rawLag >= 0) {
-      lu.within1DaySessions += 1;
+
+    const hasValidLag =
+      r.hasValidLag !== false &&
+      r.lagDays !== null &&
+      r.lagDays !== undefined &&
+      Number.isFinite(r.lagDays);
+
+    if (!hasValidLag) {
+      missingLagCount += 1;
+    } else if (r.lagDays < 0) {
+      negativeLagRecords.push(r);
+    } else {
+      validTimelinessCount += 1;
+      lu.timelinessSessions += 1;
+      const lag = r.lagDays;
+      if (lag === 0) onTimeSameDayCount += 1;
+      if (lag <= 1) onTimeWithin1DayCount += 1;
+      totalLagDays += lag;
+      if (lag > maxLagDays) maxLagDays = lag;
+      lu.totalLag += lag;
+      if (lag > lu.maxLagDays) lu.maxLagDays = lag;
+      if (lag > 1) {
+        lu.delayedSessions += 1;
+        delayedRecords.push(r);
+      } else {
+        lu.within1DaySessions += 1;
+      }
     }
 
     if (r.hasMismatch) {
@@ -740,27 +756,37 @@ function buildDeepAnalytics({
     }
   }
 
-  const totalSessions = filtered.length;
   const lagByUnit = Array.from(lagUnitMap.values())
     .map((lu) => ({
       unitName: lu.unitName,
       sessions: lu.sessions,
-      avgLagDays: lu.sessions > 0 ? Number((lu.totalLag / lu.sessions).toFixed(1)) : 0,
+      timelinessSessions: lu.timelinessSessions,
+      avgLagDays:
+        lu.timelinessSessions > 0 ? Number((lu.totalLag / lu.timelinessSessions).toFixed(1)) : 0,
       maxLagDays: lu.maxLagDays,
       delayedSessions: lu.delayedSessions,
       onTimeWithin1DayPct:
-        lu.sessions > 0 ? Number(((lu.within1DaySessions / lu.sessions) * 100).toFixed(1)) : 100,
+        lu.timelinessSessions > 0
+          ? Number(((lu.within1DaySessions / lu.timelinessSessions) * 100).toFixed(1))
+          : 100,
     }))
     .sort((a, b) => b.avgLagDays - a.avgLagDays || b.delayedSessions - a.delayedSessions);
 
   const dataQuality = {
     onTimeSameDayCount,
     onTimeWithin1DayCount,
+    validTimelinessCount,
+    missingLagCount,
     onTimeSameDayPct:
-      totalSessions > 0 ? Number(((onTimeSameDayCount / totalSessions) * 100).toFixed(1)) : 0,
+      validTimelinessCount > 0
+        ? Number(((onTimeSameDayCount / validTimelinessCount) * 100).toFixed(1))
+        : 0,
     onTimeWithin1DayPct:
-      totalSessions > 0 ? Number(((onTimeWithin1DayCount / totalSessions) * 100).toFixed(1)) : 0,
-    avgLagDays: totalSessions > 0 ? Number((totalLagDays / totalSessions).toFixed(1)) : 0,
+      validTimelinessCount > 0
+        ? Number(((onTimeWithin1DayCount / validTimelinessCount) * 100).toFixed(1))
+        : 0,
+    avgLagDays:
+      validTimelinessCount > 0 ? Number((totalLagDays / validTimelinessCount).toFixed(1)) : 0,
     maxLagDays,
     missingTotalCount,
     negativeLagCount: negativeLagRecords.length,
@@ -769,7 +795,7 @@ function buildDeepAnalytics({
       .slice(0, 30),
     lagByUnit,
     mismatchRecords,
-    delayedRecords: delayedRecords.sort((a, b) => b.lagDays - a.lagDays).slice(0, 30),
+    delayedRecords: delayedRecords.sort((a, b) => (b.lagDays || 0) - (a.lagDays || 0)).slice(0, 30),
   };
 
   return {

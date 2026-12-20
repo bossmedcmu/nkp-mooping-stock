@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AboutSection from './components/AboutSection.jsx';
+import AdvancedAnalyticsPanels, { UnitMixPanel } from './components/AdvancedAnalyticsPanels.jsx';
 import ChartsSection from './components/ChartsSection.jsx';
-import AdvancedAnalyticsPanels from './components/AdvancedAnalyticsPanels.jsx';
 import CoverageSection from './components/CoverageSection.jsx';
 import DeepAnalyticsSection from './components/DeepAnalyticsSection.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import FilterBar from './components/FilterBar.jsx';
 import InsightsSection from './components/InsightsSection.jsx';
 import LoginPage from './components/LoginPage.jsx';
@@ -12,7 +13,7 @@ import NungMeawMascot from './components/NungMeawMascot.jsx';
 import OverviewSection from './components/OverviewSection.jsx';
 import PrintReportPortal from './components/PrintReportPortal.jsx';
 import TimeReportSection from './components/TimeReportSection.jsx';
-import UnitReportSection from './components/UnitReportSection.jsx';
+import UnitReportSection, { UnitDetailModal } from './components/UnitReportSection.jsx';
 import {
   clearCachedDataset,
   createEmptyDataset,
@@ -26,7 +27,7 @@ import {
   extractServiceModes,
   extractUnitNames,
 } from './utils/analyticsEngine.js';
-import { clearSession, getActiveSession } from './utils/authCrypto.js';
+import { clearSession, getActiveSession, logoutSession } from './utils/authCrypto.js';
 import { buildUnitSummaryCsv, downloadCsvFile } from './utils/csvExporter.js';
 import { loadNungMeawPrefs, saveNungMeawPrefs } from './utils/nungMeawBrain.js';
 import { DAILY_THEMES, getBangkokDayOfWeek } from './utils/thaiTime.js';
@@ -38,6 +39,9 @@ export default function App() {
   const [session, setSession] = useState(() => getActiveSession());
   const [dataset, setDataset] = useState(() => loadInitialDataset());
   const [activeTab, setActiveTab] = useState('overview');
+  const [unitsSubView, setUnitsSubView] = useState('list'); // 'list' | 'coverage'
+  const [deepSubView, setDeepSubView] = useState('trends'); // 'trends' | 'structure' | 'quality'
+
   const [selectedFiscalYear, setSelectedFiscalYear] = useState('ALL');
   const [datasetMode, setDatasetMode] = useState('ALL');
   const [selectedQuarter, setSelectedQuarter] = useState('ALL');
@@ -75,6 +79,7 @@ export default function App() {
 
   const initialSyncTriggeredRef = useRef(false);
   const syncRequestSeqRef = useRef(0);
+  const syncAbortRef = useRef(null);
   const userPickedFiscalYearRef = useRef(false);
 
   const bangkokDayIndex = useMemo(() => getBangkokDayOfWeek(new Date()), []);
@@ -116,6 +121,7 @@ export default function App() {
       dateStart,
       dateEnd,
       serviceMode: selectedServiceMode,
+      entitlementKey: selectedEntitlement,
     }),
     [
       selectedFiscalYear,
@@ -125,6 +131,7 @@ export default function App() {
       dateStart,
       dateEnd,
       selectedServiceMode,
+      selectedEntitlement,
     ]
   );
 
@@ -169,12 +176,24 @@ export default function App() {
     selectedEntitlement,
   ]);
 
+  const activeUnitDetail = useMemo(() => {
+    if (!selectedUnitDetail) return null;
+    return analytics.byUnit.find((u) => u.unitName === selectedUnitDetail) || null;
+  }, [analytics.byUnit, selectedUnitDetail]);
+
   const handleSyncNow = useCallback(async () => {
+    // ยกเลิกคำขอดึงข้อมูลก่อนหน้าที่ยังทำงานค้างอยู่
+    if (syncAbortRef.current) {
+      syncAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
     const reqId = ++syncRequestSeqRef.current;
     setIsSyncing(true);
     setSyncNotice(null);
     try {
-      const res = await fetchAndStoreLiveDataset();
+      const res = await fetchAndStoreLiveDataset({ signal: controller.signal });
       // ป้องกันกรณีผู้ใช้กดออกจากระบบระหว่างรอผลดึงข้อมูล: ให้ล้างข้อมูลที่เพิ่งดึงมาออกทันที
       if (reqId !== syncRequestSeqRef.current || !getActiveSession()) {
         clearCachedDataset();
@@ -188,8 +207,10 @@ export default function App() {
           text: `ดึงข้อมูลล่าสุดเรียบร้อยแล้ว (${res.dataset.lastUpdatedLabel}) — ข้อมูลชั่วคราวจะถูกล้างอัตโนมัติใน 60 นาที`,
         });
       } else if (res.sessionExpired) {
+        clearCachedDataset();
         clearSession();
         setDataset(createEmptyDataset());
+        setRemainingMinutes(0);
         setSession(null);
         return;
       } else if (res.notConfigured) {
@@ -199,12 +220,16 @@ export default function App() {
         });
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
       if (reqId !== syncRequestSeqRef.current || !getActiveSession()) return;
       setSyncNotice({
         type: 'danger',
         text: err?.message || 'เกิดข้อผิดพลาดระหว่างดึงข้อมูล กรุณาลองใหม่อีกครั้ง',
       });
     } finally {
+      if (syncAbortRef.current === controller) {
+        syncAbortRef.current = null;
+      }
       if (reqId === syncRequestSeqRef.current) {
         setIsSyncing(false);
       }
@@ -233,17 +258,21 @@ export default function App() {
     }
   }, [session, dataset.sourceType, handleSyncNow]);
 
-  // ตรวจสอบอายุข้อมูลชั่วคราวบนเครื่องทุก 30 วินาที (ครบ 60 นาทีล้างทันที)
+  // ตรวจสอบอายุสิทธิ์การใช้งานและข้อมูลชั่วคราวบนเครื่องทุก 30 วินาที
   useEffect(() => {
-    if (!session || !dataset.expiresAt) {
+    if (!session) {
       setRemainingMinutes(0);
       return undefined;
     }
 
-    setRemainingMinutes(getRemainingCacheMinutes(dataset.expiresAt));
+    setRemainingMinutes(dataset.expiresAt ? getRemainingCacheMinutes(dataset.expiresAt) : 0);
 
     const timer = setInterval(() => {
       if (!getActiveSession()) {
+        if (syncAbortRef.current) {
+          syncAbortRef.current.abort();
+          syncAbortRef.current = null;
+        }
         clearCachedDataset();
         setDataset(createEmptyDataset());
         setRemainingMinutes(0);
@@ -251,7 +280,7 @@ export default function App() {
         setSession(null);
         return;
       }
-      if (Date.now() >= dataset.expiresAt) {
+      if (dataset.expiresAt && Date.now() >= dataset.expiresAt) {
         clearCachedDataset();
         setDataset(createEmptyDataset());
         setRemainingMinutes(0);
@@ -259,7 +288,7 @@ export default function App() {
           type: 'warning',
           text: 'ข้อมูลชั่วคราวบนเครื่องครบอายุการใช้งาน 60 นาทีและถูกล้างออกอัตโนมัติแล้ว กรุณากด "ดึงข้อมูลล่าสุด" เพื่อใช้งานต่อ',
         });
-      } else {
+      } else if (dataset.expiresAt) {
         setRemainingMinutes(getRemainingCacheMinutes(dataset.expiresAt));
       }
     }, 30000);
@@ -268,7 +297,14 @@ export default function App() {
   }, [session, dataset.expiresAt]);
 
   function handleNavigateTab(tab) {
-    setActiveTab(tab);
+    if (tab === 'coverage') {
+      setActiveTab('units');
+      setUnitsSubView('coverage');
+    } else if (tab === 'insights') {
+      setActiveTab('overview');
+    } else {
+      setActiveTab(tab);
+    }
     window.scrollTo(0, 0);
   }
 
@@ -287,6 +323,11 @@ export default function App() {
   }
 
   function handleLogout() {
+    const currentToken = session?.token;
+    if (syncAbortRef.current) {
+      syncAbortRef.current.abort();
+      syncAbortRef.current = null;
+    }
     syncRequestSeqRef.current += 1;
     clearCachedDataset();
     setDataset(createEmptyDataset());
@@ -296,9 +337,14 @@ export default function App() {
     initialSyncTriggeredRef.current = false;
     clearSession();
     setSession(null);
+    // แจ้งยกเลิกสิทธิ์ฝั่งบริการแบบ best-effort
+    if (currentToken) {
+      Promise.resolve(logoutSession(currentToken)).catch(() => {});
+    }
   }
 
-  function handleResetDeepFilters() {
+  function handleResetAllFilters() {
+    setDatasetMode('ALL');
     setSelectedQuarter('ALL');
     setSelectedMonth('ALL');
     setDateStart('');
@@ -324,20 +370,21 @@ export default function App() {
   function handleSelectUnitFromAnywhere(unitName) {
     setActiveTab('units');
     setSelectedUnitDetail(unitName);
-    window.scrollTo(0, 0);
   }
 
   if (!session) {
     return (
-      <LoginPage
-        onLoginSuccess={handleLoginSuccess}
-        colorMode={colorMode}
-        onToggleColorMode={handleToggleColorMode}
-        themePreference={themePreference}
-        onToggleThemePreference={handleToggleThemePreference}
-        todayThemeInfo={todayThemeInfo}
-        meawPrefs={meawPrefs}
-      />
+      <ErrorBoundary>
+        <LoginPage
+          onLoginSuccess={handleLoginSuccess}
+          colorMode={colorMode}
+          onToggleColorMode={handleToggleColorMode}
+          themePreference={themePreference}
+          onToggleThemePreference={handleToggleThemePreference}
+          todayThemeInfo={todayThemeInfo}
+          meawPrefs={meawPrefs}
+        />
+      </ErrorBoundary>
     );
   }
 
@@ -347,11 +394,6 @@ export default function App() {
     <div className="min-vh-100 pb-5">
       <Navbar
         username={session.username}
-        fiscalYears={fiscalYears}
-        selectedFiscalYear={selectedFiscalYear}
-        onChangeFiscalYear={handleChangeFiscalYear}
-        datasetMode={datasetMode}
-        onChangeDatasetMode={setDatasetMode}
         lastUpdatedLabel={dataset.lastUpdatedLabel}
         sourceType={dataset.sourceType}
         remainingMinutes={remainingMinutes}
@@ -383,9 +425,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Navigation Tabs + Active Theme Pill */}
+        {/* 5-Tab Navigation + Active Theme Pill */}
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <ul className="nav nav-pills nav-pills-pastel nav-pills-scroll w-100 w-xl-auto">
+          <ul className="nav nav-pills nav-pills-pastel nav-pills-scroll flex-grow-1 flex-xl-grow-0">
             <li className="nav-item">
               <button
                 type="button"
@@ -393,7 +435,17 @@ export default function App() {
                 onClick={() => handleNavigateTab('overview')}
               >
                 <i className="bi bi-grid-1x2-fill me-1 me-md-2" />
-                ภาพรวมและกราฟ
+                ภาพรวมและสรุปผล
+              </button>
+            </li>
+            <li className="nav-item">
+              <button
+                type="button"
+                className={`nav-link ${activeTab === 'units' ? 'active' : ''}`}
+                onClick={() => handleNavigateTab('units')}
+              >
+                <i className="bi bi-hospital-fill me-1 me-md-2" />
+                ราย รพ.สต. และความครบถ้วน ({analytics.byUnit.length})
               </button>
             </li>
             <li className="nav-item">
@@ -409,41 +461,11 @@ export default function App() {
             <li className="nav-item">
               <button
                 type="button"
-                className={`nav-link ${activeTab === 'units' ? 'active' : ''}`}
-                onClick={() => handleNavigateTab('units')}
-              >
-                <i className="bi bi-hospital-fill me-1 me-md-2" />
-                ราย รพ.สต. ({analytics.byUnit.length})
-              </button>
-            </li>
-            <li className="nav-item">
-              <button
-                type="button"
-                className={`nav-link ${activeTab === 'coverage' ? 'active' : ''}`}
-                onClick={() => handleNavigateTab('coverage')}
-              >
-                <i className="bi bi-calendar2-check me-1 me-md-2" />
-                ความครบถ้วน/ค้างส่ง
-              </button>
-            </li>
-            <li className="nav-item">
-              <button
-                type="button"
                 className={`nav-link ${activeTab === 'time' ? 'active' : ''}`}
                 onClick={() => handleNavigateTab('time')}
               >
                 <i className="bi bi-calendar-range-fill me-1 me-md-2" />
-                รายวัน / เดือน / ไตรมาส
-              </button>
-            </li>
-            <li className="nav-item">
-              <button
-                type="button"
-                className={`nav-link ${activeTab === 'insights' ? 'active' : ''}`}
-                onClick={() => handleNavigateTab('insights')}
-              >
-                <i className="bi bi-lightbulb-fill me-1 me-md-2" />
-                สรุปผลและแนวทาง
+                รายงานช่วงเวลา
               </button>
             </li>
             <li className="nav-item">
@@ -466,9 +488,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Deep Filter Bar on Data Tabs */}
+        {/* Unified Filter Bar on Data Tabs */}
         {activeTab !== 'about' && !hasNoData && (
           <FilterBar
+            fiscalYears={fiscalYears}
+            selectedFiscalYear={selectedFiscalYear}
+            onChangeFiscalYear={handleChangeFiscalYear}
+            datasetMode={datasetMode}
+            onChangeDatasetMode={setDatasetMode}
             quarter={selectedQuarter}
             onChangeQuarter={setSelectedQuarter}
             month={selectedMonth}
@@ -483,120 +510,174 @@ export default function App() {
             entitlementKey={selectedEntitlement}
             onChangeEntitlementKey={setSelectedEntitlement}
             activeFilterCount={activeFilterCount}
-            onResetFilters={handleResetDeepFilters}
+            onResetFilters={handleResetAllFilters}
           />
         )}
 
-        {/* Loading or Empty Data State on Data Tabs */}
-        {activeTab !== 'about' && hasNoData ? (
-          <div className="pastel-card p-5 text-center my-4">
-            {isSyncing ? (
-              <>
-                <div className="spinner-border text-accent mb-3" role="status" />
-                <h2 className="h5 fw-bold mb-1">กำลังดึงข้อมูลล่าสุดจากระบบต้นทาง...</h2>
-                <p className="small text-muted-theme mb-0">
-                  กรุณารอสักครู่ ระบบกำลังจัดเตรียมข้อมูลและประมวลผลตัวชี้วัดทั้งหมด
-                </p>
-              </>
-            ) : (
-              <>
-                <i className="bi bi-cloud-slash fs-1 text-accent d-block mb-2" />
-                <h2 className="h5 fw-bold mb-1">ยังไม่มีข้อมูลที่ดึงไว้ในรอบการใช้งานนี้</h2>
-                <p className="small text-muted-theme mb-3">
-                  ระบบไม่ได้เก็บข้อมูลตัวอย่างหรือข้อมูลค้างไว้บนเครื่อง กดปุ่มด้านล่างเพื่อดึงข้อมูลล่าสุด
-                </p>
-                <button type="button" className="btn btn-pastel-primary px-4" onClick={handleSyncNow}>
-                  <i className="bi bi-cloud-arrow-down-fill me-2" />
-                  ดึงข้อมูลล่าสุดเดี๋ยวนี้
-                </button>
-              </>
-            )}
-          </div>
-        ) : (
-          <>
-            {activeTab === 'overview' && (
-              <>
-                <OverviewSection
-                  summary={analytics.summary}
-                  entitlementSummary={analytics.entitlementSummary}
-                  labModes={analytics.labModes}
-                  drugModes={analytics.drugModes}
+        <ErrorBoundary>
+          {/* Loading or Empty Data State on Data Tabs */}
+          {activeTab !== 'about' && hasNoData ? (
+            <div className="pastel-card p-5 text-center my-4">
+              {isSyncing ? (
+                <>
+                  <div className="spinner-border text-accent mb-3" role="status" />
+                  <h2 className="h5 fw-bold mb-1">กำลังดึงข้อมูลล่าสุดจากระบบต้นทาง...</h2>
+                  <p className="small text-muted-theme mb-0">
+                    กรุณารอสักครู่ ระบบกำลังจัดเตรียมข้อมูลและประมวลผลตัวชี้วัดทั้งหมด
+                  </p>
+                </>
+              ) : (
+                <>
+                  <i className="bi bi-cloud-slash fs-1 text-accent d-block mb-2" />
+                  <h2 className="h5 fw-bold mb-1">ยังไม่มีข้อมูลที่ดึงไว้ในรอบการใช้งานนี้</h2>
+                  <p className="small text-muted-theme mb-3">
+                    ระบบไม่ได้เก็บข้อมูลตัวอย่างหรือข้อมูลค้างไว้บนเครื่อง กดปุ่มด้านล่างเพื่อดึงข้อมูลล่าสุด
+                  </p>
+                  <button type="button" className="btn btn-pastel-primary px-4" onClick={handleSyncNow}>
+                    <i className="bi bi-cloud-arrow-down-fill me-2" />
+                    ดึงข้อมูลล่าสุดเดี๋ยวนี้
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              {activeTab === 'overview' && (
+                <>
+                  <OverviewSection
+                    summary={analytics.summary}
+                    labModes={analytics.labModes}
+                    drugModes={analytics.drugModes}
+                  />
+                  <ChartsSection
+                    analytics={analytics}
+                    colorMode={colorMode}
+                    onSelectUnit={handleSelectUnitFromAnywhere}
+                  />
+                  <InsightsSection
+                    insights={analytics.insights}
+                    collapsible
+                    defaultExpanded={false}
+                  />
+                </>
+              )}
+
+              {activeTab === 'units' && (
+                <>
+                  <div className="d-flex flex-wrap gap-2 mb-3">
+                    <button
+                      type="button"
+                      className={`btn btn-sm px-3 ${unitsSubView === 'list' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                      onClick={() => setUnitsSubView('list')}
+                    >
+                      <i className="bi bi-table me-1" />
+                      รายหน่วยบริการ ({analytics.byUnit.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm px-3 ${unitsSubView === 'coverage' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                      onClick={() => setUnitsSubView('coverage')}
+                    >
+                      <i className="bi bi-calendar2-check me-1" />
+                      ความครบถ้วน/ค้างส่ง &amp; รอบตรวจประจำปี
+                    </button>
+                  </div>
+
+                  {unitsSubView === 'list' ? (
+                    <UnitReportSection
+                      byUnit={analytics.byUnit}
+                      onSelectUnitDetail={setSelectedUnitDetail}
+                      searchQuery={unitSearch}
+                      onChangeSearchQuery={setUnitSearch}
+                    />
+                  ) : (
+                    <>
+                      <CoverageSection
+                        analytics={analytics}
+                        onSelectUnit={(name) => setSelectedUnitDetail(name)}
+                      />
+                      <UnitMixPanel mix={analytics.unitMix} />
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'deep' && (
+                <>
+                  <div className="d-flex flex-wrap gap-2 mb-3">
+                    <button
+                      type="button"
+                      className={`btn btn-sm px-3 ${deepSubView === 'trends' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                      onClick={() => setDeepSubView('trends')}
+                    >
+                      <i className="bi bi-graph-up-arrow me-1" />
+                      แนวโน้ม &amp; คาดการณ์
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm px-3 ${deepSubView === 'structure' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                      onClick={() => setDeepSubView('structure')}
+                    >
+                      <i className="bi bi-layers-fill me-1" />
+                      โครงสร้างภาระงาน
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm px-3 ${deepSubView === 'quality' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                      onClick={() => setDeepSubView('quality')}
+                    >
+                      <i className="bi bi-clipboard2-check me-1" />
+                      คุณภาพข้อมูล
+                    </button>
+                  </div>
+
+                  <DeepAnalyticsSection
+                    analytics={analytics}
+                    colorMode={colorMode}
+                    onSelectUnit={handleSelectUnitFromAnywhere}
+                    subView={deepSubView}
+                  />
+                  <AdvancedAnalyticsPanels analytics={analytics} subView={deepSubView} />
+                </>
+              )}
+
+              {activeTab === 'time' && (
+                <TimeReportSection
+                  byDay={analytics.byDay}
+                  byMonth={analytics.byMonth}
+                  byQuarter={analytics.byQuarter}
+                  byFiscalYear={analytics.byFiscalYear}
                 />
-                <ChartsSection
-                  analytics={analytics}
-                  colorMode={colorMode}
-                  onSelectUnit={handleSelectUnitFromAnywhere}
-                />
-              </>
-            )}
+              )}
+            </>
+          )}
 
-            {activeTab === 'deep' && (
-              <>
-                <DeepAnalyticsSection
-                  analytics={analytics}
-                  colorMode={colorMode}
-                  onSelectUnit={handleSelectUnitFromAnywhere}
-                />
-                <AdvancedAnalyticsPanels analytics={analytics} />
-              </>
-            )}
-
-            {activeTab === 'coverage' && <CoverageSection analytics={analytics} />}
-
-            {activeTab === 'units' && (
-              <UnitReportSection
-                byUnit={analytics.byUnit}
-                selectedUnitDetail={selectedUnitDetail}
-                onSelectUnitDetail={setSelectedUnitDetail}
-                searchQuery={unitSearch}
-                onChangeSearchQuery={setUnitSearch}
-              />
-            )}
-
-            {activeTab === 'time' && (
-              <TimeReportSection
-                byDay={analytics.byDay}
-                byMonth={analytics.byMonth}
-                byQuarter={analytics.byQuarter}
-                byFiscalYear={analytics.byFiscalYear}
-              />
-            )}
-
-            {activeTab === 'insights' && (
-              <InsightsSection
-                insights={analytics.insights}
-                summary={analytics.summary}
-                byUnit={analytics.byUnit}
-              />
-            )}
-          </>
-        )}
-
-        {activeTab === 'about' && (
-          <AboutSection
-            lastUpdatedLabel={dataset.lastUpdatedLabel}
-            sourceType={dataset.sourceType}
-          />
-        )}
+          {activeTab === 'about' && (
+            <AboutSection
+              lastUpdatedLabel={dataset.lastUpdatedLabel}
+              sourceType={dataset.sourceType}
+            />
+          )}
+        </ErrorBoundary>
       </main>
+
+      <UnitDetailModal
+        activeUnit={activeUnitDetail}
+        onClose={() => setSelectedUnitDetail(null)}
+      />
 
       <NungMeawMascot
         analytics={analytics}
         sourceType={dataset.sourceType}
         isSyncing={isSyncing}
         remainingMinutes={remainingMinutes}
-        datasetMode={datasetMode}
-        activeFilterCount={activeFilterCount}
+        activeFilterCount={activeFilterCount + (datasetMode !== 'ALL' ? 1 : 0)}
         prefs={meawPrefs}
         onUpdatePrefs={handleUpdateMeawPrefs}
         onSelectUnitFromMascot={handleSelectUnitFromAnywhere}
         onOpenPrint={() => setIsPrintOpen(true)}
-        onSyncNow={handleSyncNow}
-        onToggleColorMode={handleToggleColorMode}
-        onToggleThemePreference={handleToggleThemePreference}
         onNavigateTab={handleNavigateTab}
-        onChangeDatasetMode={setDatasetMode}
-        onResetFilters={handleResetDeepFilters}
+        onResetFilters={handleResetAllFilters}
         onExportCsv={handleExportCsvFromMascot}
       />
 

@@ -47,6 +47,8 @@ export default function PrintReportPortal({
   const [printDateEnd, setPrintDateEnd] = useState('');
   const [printUnit, setPrintUnit] = useState('ALL');
   const [printServiceMode, setPrintServiceMode] = useState('ALL');
+  const [printEntitlement, setPrintEntitlement] = useState('ALL');
+  const [filtersExpandedMobile, setFiltersExpandedMobile] = useState(false);
   const [includeKpi, setIncludeKpi] = useState(true);
   const [includeInsights, setIncludeInsights] = useState(true);
   const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
@@ -67,9 +69,19 @@ export default function PrintReportPortal({
       setPrintDateStart(initialFilters?.dateStart || '');
       setPrintDateEnd(initialFilters?.dateEnd || '');
       setPrintServiceMode(initialFilters?.serviceMode || 'ALL');
+      setPrintEntitlement(initialFilters?.entitlementKey || 'ALL');
       setPrintUnit('ALL');
     }
   }, [isOpen, initialFilters, selectedFiscalYear]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -96,6 +108,7 @@ export default function PrintReportPortal({
     setPrintDateEnd('');
     setPrintUnit('ALL');
     setPrintServiceMode('ALL');
+    setPrintEntitlement('ALL');
   };
 
   const activeSubFilterCount = useMemo(() => {
@@ -106,6 +119,7 @@ export default function PrintReportPortal({
     if (printDateEnd) count += 1;
     if (printUnit !== 'ALL') count += 1;
     if (printServiceMode !== 'ALL') count += 1;
+    if (printEntitlement !== 'ALL') count += 1;
     return count;
   }, [
     printQuarter,
@@ -114,6 +128,7 @@ export default function PrintReportPortal({
     printDateEnd,
     printUnit,
     printServiceMode,
+    printEntitlement,
   ]);
 
   const printAnalytics = useMemo(() => {
@@ -126,6 +141,7 @@ export default function PrintReportPortal({
       dateEnd: printDateEnd,
       unitName: printUnit,
       serviceMode: printServiceMode,
+      entitlementKey: printEntitlement,
     });
   }, [
     allRecords,
@@ -137,6 +153,7 @@ export default function PrintReportPortal({
     printDateEnd,
     printUnit,
     printServiceMode,
+    printEntitlement,
   ]);
 
   const sortOptions = useMemo(
@@ -306,11 +323,20 @@ export default function PrintReportPortal({
   if (printQuarter !== 'ALL') extraFilterParts.push(`ไตรมาส ${printQuarter}`);
   if (printMonth !== 'ALL') extraFilterParts.push(`เดือน${getThaiMonthLabel(printMonth, false)}`);
   if (printServiceMode !== 'ALL') extraFilterParts.push(`ลักษณะ: ${printServiceMode}`);
+  if (printEntitlement !== 'ALL') {
+    const entMeta = ENTITLEMENT_FIELDS.find((f) => f.key === printEntitlement);
+    extraFilterParts.push(`สิทธิ: ${entMeta ? entMeta.shortLabel : printEntitlement}`);
+  }
 
   const pageCssRule = `@page { size: A4 ${safeOrientation}; margin: ${isPortrait ? '9mm' : '10mm'}; }`;
 
   const content = (
-    <div className="print-portal-overlay">
+    <div
+      className="print-portal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="ตั้งค่าและตัวอย่างพิมพ์รายงาน A4"
+    >
       <style>{pageCssRule}</style>
 
       {/* Toolbar (hidden on print) */}
@@ -382,12 +408,12 @@ export default function PrintReportPortal({
             </select>
           </div>
 
-          <div className="col-6 col-sm-6 col-lg-2">
+          <div className="col-12 col-sm-6 col-lg-3">
             <label className="form-label small fw-semibold mb-1">วางกระดาษ A4</label>
             <div className="btn-group btn-group-sm w-100" role="group" aria-label="เลือกแนวการวางกระดาษ">
               <button
                 type="button"
-                className={`btn ${orientation === 'landscape' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                className={`btn text-nowrap ${orientation === 'landscape' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
                 onClick={() => setOrientation('landscape')}
               >
                 <i className="bi bi-file-earmark-break me-1" />
@@ -395,7 +421,7 @@ export default function PrintReportPortal({
               </button>
               <button
                 type="button"
-                className={`btn ${orientation === 'portrait' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
+                className={`btn text-nowrap ${orientation === 'portrait' ? 'btn-pastel-primary' : 'btn-pastel-soft'}`}
                 onClick={() => setOrientation('portrait')}
               >
                 <i className="bi bi-file-earmark-text me-1" />
@@ -447,36 +473,58 @@ export default function PrintReportPortal({
             </div>
           </div>
 
-          <div className="col-12 col-lg-1 d-flex flex-row flex-lg-column gap-2 gap-lg-0">
-            <div className="form-check mb-0">
-              <input
-                id="chk-include-kpi"
-                className="form-check-input"
-                type="checkbox"
-                checked={includeKpi}
-                onChange={(e) => setIncludeKpi(e.target.checked)}
-              />
-              <label className="form-check-label small" htmlFor="chk-include-kpi">
-                กล่อง KPI
-              </label>
+          <div className="col-12 col-lg-12 d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+            <div className="d-flex flex-wrap gap-3">
+              <div className="form-check mb-0">
+                <input
+                  id="chk-include-kpi"
+                  className="form-check-input"
+                  type="checkbox"
+                  checked={includeKpi}
+                  onChange={(e) => setIncludeKpi(e.target.checked)}
+                />
+                <label className="form-check-label small" htmlFor="chk-include-kpi">
+                  กล่อง KPI
+                </label>
+              </div>
+              <div className="form-check mb-0">
+                <input
+                  id="chk-include-insights"
+                  className="form-check-input"
+                  type="checkbox"
+                  checked={includeInsights}
+                  onChange={(e) => setIncludeInsights(e.target.checked)}
+                />
+                <label className="form-check-label small" htmlFor="chk-include-insights">
+                  บทสรุป
+                </label>
+              </div>
             </div>
-            <div className="form-check mb-0">
-              <input
-                id="chk-include-insights"
-                className="form-check-input"
-                type="checkbox"
-                checked={includeInsights}
-                onChange={(e) => setIncludeInsights(e.target.checked)}
-              />
-              <label className="form-check-label small" htmlFor="chk-include-insights">
-                บทสรุป
-              </label>
-            </div>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-pastel-soft d-lg-none"
+              onClick={() => setFiltersExpandedMobile((v) => !v)}
+              aria-expanded={filtersExpandedMobile}
+            >
+              <i className="bi bi-funnel me-1" />
+              ตัวกรองละเอียด
+              {activeSubFilterCount > 0 && (
+                <span className="badge rounded-pill bg-danger text-white ms-1">
+                  {activeSubFilterCount}
+                </span>
+              )}
+              <i className={`bi ${filtersExpandedMobile ? 'bi-chevron-up' : 'bi-chevron-down'} ms-1 small`} />
+            </button>
           </div>
         </div>
 
-        {/* Toolbar Row 2: Fine-grained Filters */}
-        <div className="row g-2 align-items-end mt-1 pt-2 border-top">
+        {/* Toolbar Row 2: Fine-grained Filters (collapsible on < lg) */}
+        <div
+          className={`row g-2 align-items-end mt-1 pt-2 border-top ${
+            filtersExpandedMobile ? 'd-flex' : 'd-none d-lg-flex'
+          }`}
+        >
           <div className="col-6 col-sm-4 col-lg-2">
             <label htmlFor="print-fy" className="form-label small fw-semibold mb-1">
               ปีงบประมาณ
@@ -496,7 +544,7 @@ export default function PrintReportPortal({
             </select>
           </div>
 
-          <div className="col-6 col-sm-4 col-lg-1">
+          <div className="col-6 col-sm-4 col-lg-2">
             <label htmlFor="print-quarter" className="form-label small fw-semibold mb-1">
               ไตรมาส
             </label>
@@ -578,9 +626,9 @@ export default function PrintReportPortal({
             </select>
           </div>
 
-          <div className="col-12 col-sm-8 col-lg-1">
+          <div className="col-6 col-sm-6 col-lg-2">
             <label htmlFor="print-service-mode" className="form-label small fw-semibold mb-1">
-              ลักษณะ
+              ลักษณะบริการ
             </label>
             <select
               id="print-service-mode"
@@ -597,8 +645,27 @@ export default function PrintReportPortal({
             </select>
           </div>
 
+          <div className="col-6 col-sm-6 col-lg-2">
+            <label htmlFor="print-entitlement" className="form-label small fw-semibold mb-1">
+              สิทธิการรักษา
+            </label>
+            <select
+              id="print-entitlement"
+              className="form-select form-select-sm"
+              value={printEntitlement}
+              onChange={(e) => setPrintEntitlement(e.target.value)}
+            >
+              <option value="ALL">ทุกสิทธิการรักษา</option>
+              {ENTITLEMENT_FIELDS.map((f) => (
+                <option key={f.key} value={f.key}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {activeSubFilterCount > 0 && (
-            <div className="col-12 d-flex justify-content-end pt-1">
+            <div className="col-12 col-lg-8 d-flex justify-content-end pt-1">
               <button
                 type="button"
                 className="btn btn-sm btn-outline-secondary rounded-pill px-3"
@@ -613,7 +680,8 @@ export default function PrintReportPortal({
       </div>
 
       {/* A4 Sheet (Landscape or Portrait) */}
-      <div className={isPortrait ? 'a4-sheet-portrait' : 'a4-sheet-landscape'}>
+      <div className="print-preview-scroll">
+        <div className={isPortrait ? 'a4-sheet-portrait' : 'a4-sheet-landscape'}>
         <div className="d-flex justify-content-between align-items-start border-bottom border-2 pb-2 mb-3 gap-2">
           <div>
             <h2 className={`${isPortrait ? 'h6' : 'h5'} fw-bold mb-1`}>
@@ -969,6 +1037,7 @@ export default function PrintReportPortal({
             <div className="text-secondary">วันที่ ......... / ....................... / ...............</div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

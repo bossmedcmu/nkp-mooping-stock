@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   formatThaiDateSlash,
+  formatThaiDateTime,
   getBangkokDayOfWeek,
   getCalendarBeYearForFiscalMonth,
   getThaiFiscalQuarter,
@@ -331,5 +332,66 @@ test('Print Report helpers format compact BE dates, compute fiscal calendar year
   assert.ok(rangeTitle.includes('ทะเบียนสนับสนุนบริการเครือข่าย รพ.นครพิงค์'));
   assert.ok(rangeTitle.includes('1 ต.ค. 2569'));
   assert.ok(rangeTitle.includes('31 ต.ค. 2569'));
-  assert.ok(rangeTitle.includes('ปีงบประมาณ 2570'));
+  assert.equal(rangeTitle.includes('ปีงบประมาณ 2570'), true);
+});
+
+test('parseDateString rejects invalid calendar dates and formatThaiDateTime enforces GMT+7', () => {
+  assert.equal(parseDateString('2026-02-31'), null);
+  assert.equal(parseDateString('2026-02-29'), null);
+  assert.equal(parseDateString('31/04/2569'), null);
+  assert.deepEqual(parseDateString('29/02/2024'), { year: 2024, month: 2, day: 29 });
+
+  assert.equal(
+    formatThaiDateTime('2026-10-01 09:05:06'),
+    '1 ต.ค. 2569 เวลา 09:05:06 น.'
+  );
+  assert.equal(
+    formatThaiDateTime('2026-10-01T23:30:00'),
+    '1 ต.ค. 2569 เวลา 23:30:00 น.'
+  );
+});
+
+test('CSV Exporter leaves reported total blank when missingReportedTotal is true', () => {
+  const { drugRecords } = normalizeAllData([], [
+    {
+      ประทับเวลา: '2026-12-09 10:00:00',
+      วันที่ดำเนินการ: '2026-12-09',
+      'รายชื่อ รพ.สต.': 'รพ.สต.ทดสอบ',
+      'สิทธิ UC นครพิงค์ จำนวน (ราย)': '7',
+      รวม: '-',
+      ลักษณะการรับยา: 'ส่งยาทางไปรษณีย์ (019)',
+    },
+  ]);
+
+  const csv = buildRawRecordsCsv(drugRecords);
+  const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
+  const headers = lines[0].split(',');
+  const row = lines[1].split(',');
+  const reportedIdx = headers.indexOf('รวมตามคอลัมน์ (ราย)');
+  const computedIdx = headers.indexOf('ผลรวม 8 สิทธิ (ราย)');
+  const diffIdx = headers.indexOf('ส่วนต่างยอดรวม');
+
+  assert.equal(row[reportedIdx], '');
+  assert.equal(row[computedIdx], '7');
+  assert.equal(row[diffIdx], '0');
+});
+
+test('NungMeaw Q&A answers entitlement and peak weekday without TypeError or missing weekday', () => {
+  const labRaw = parseCsvToRowObjects(SAMPLE_LAB_CSV);
+  const drugRaw = parseCsvToRowObjects(SAMPLE_DRUG_CSV);
+  const { allRecords } = normalizeAllData(labRaw, drugRaw);
+  const analytics = computeAnalytics(allRecords, { fiscalYear: '2570', datasetMode: 'ALL' });
+
+  const specificEntAns = answerMascotQuestion('สิทธิประกันสังคมเท่าไหร่', analytics);
+  assert.ok(specificEntAns.text.includes('ประกันสังคม'));
+  assert.ok(!specificEntAns.text.includes('undefined'));
+
+  const generalEntAns = answerMascotQuestion('ภาพรวมสิทธิการรักษา', analytics);
+  const topEnt = analytics.entitlementSummary[0];
+  assert.ok(generalEntAns.text.includes(topEnt.count.toLocaleString()));
+
+  const peakWeekdayAns = answerMascotQuestion('วันไหนพีคสุด', analytics);
+  const topWeekday = [...analytics.byDayOfWeek].sort((a, b) => b.patients - a.patients)[0];
+  assert.ok(peakWeekdayAns.text.includes(`"${topWeekday.label}"`));
+  assert.equal(peakWeekdayAns.action?.payload, 'time');
 });

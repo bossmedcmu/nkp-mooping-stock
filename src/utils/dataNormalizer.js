@@ -151,153 +151,155 @@ function classifyPrescriber(raw) {
   return { prescribedBy: value, prescriberSource: 'other' };
 }
 
-export function normalizeDatasetRows(rawRows, datasetType) {
-  if (!Array.isArray(rawRows)) return [];
+function normalizeDatasetRowsWithDropped(rawRows, datasetType) {
+  if (!Array.isArray(rawRows)) return { records: [], droppedRows: [] };
 
-  return rawRows
-    .map((raw, index) => {
-      const normalizedObj = {};
-      for (const [k, v] of Object.entries(raw || {})) {
-        normalizedObj[cleanHeader(k)] = v;
-      }
+  const records = [];
+  const droppedRows = [];
+  const map = HEADER_MAP[datasetType] || HEADER_MAP.lab;
 
-      const map = HEADER_MAP[datasetType] || HEADER_MAP.lab;
-      const used = new Set();
+  for (let index = 0; index < rawRows.length; index += 1) {
+    const raw = rawRows[index];
+    const normalizedObj = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      normalizedObj[cleanHeader(k)] = v;
+    }
 
-      const unitName = String(
-        pickField(normalizedObj, map.unitName, HEADER_FALLBACK.unitName, used)
-      )
-        .replace(/\s+/g, ' ')
-        .trim();
+    const used = new Set();
 
-      if (!unitName) return null;
-
-      const timestamp = String(
-        pickField(normalizedObj, map.timestamp, HEADER_FALLBACK.timestamp, used)
-      ).trim();
-
-      const rawOpDate = String(
-        pickField(normalizedObj, map.operationDate, HEADER_FALLBACK.operationDate, used)
-      ).trim();
-
-      const opDateParsed = parseDateString(rawOpDate);
-      const timestampParsed = parseDateString(timestamp);
-      const operationDate = opDateParsed
-        ? toDateKey(rawOpDate)
-        : timestampParsed
-          ? toDateKey(timestamp)
-          : '';
-
-      if (!operationDate) return null;
-
-      const parsedDate = parseDateString(operationDate);
-      if (!parsedDate) return null;
-
-      const serviceModeRaw = pickField(
-        normalizedObj,
-        map.serviceMode,
-        (k) =>
-          datasetType === 'lab'
-            ? k.includes('ลักษณะการส่งสิ่งส่งตรวจ')
-            : k.includes('ลักษณะการรับยา'),
-        used
-      );
-
-      const serviceMode = String(serviceModeRaw || 'ไม่ระบุ').replace(/\s+/g, ' ').trim();
-      const entitlements = extractEntitlements(normalizedObj);
-      const computedTotal = ENTITLEMENT_FIELDS.reduce(
-        (sum, f) => sum + (entitlements[f.key] || 0),
-        0
-      );
-
-      const reportedTotalRaw = pickField(normalizedObj, map.total, HEADER_FALLBACK.total, used);
-      const reportedTotal = parseNumericCell(reportedTotalRaw);
-      const reportedTotalPresent = hasNumericValue(reportedTotalRaw);
-      const total = reportedTotal > 0 ? reportedTotal : computedTotal;
-      const hasMismatch = reportedTotalPresent && reportedTotal !== computedTotal;
-
-      const prescriberRaw = String(
-        pickField(normalizedObj, map.prescribedBy, HEADER_FALLBACK.prescribedBy, used)
-      );
-      const { prescribedBy, prescriberSource } = classifyPrescriber(prescriberRaw);
-
-      const fiscalYear = getThaiFiscalYear(operationDate);
-      const quarter = getThaiFiscalQuarter(operationDate);
-      const dayOfWeek = getDayOfWeekFromDateKey(operationDate);
-      const lagDays =
-        opDateParsed && timestampParsed ? diffDays(operationDate, toDateKey(timestamp)) : 0;
-
-      return {
-        id: `${datasetType}-${index}-${operationDate}`,
-        datasetType, // 'lab' | 'drug'
-        datasetLabel: datasetType === 'lab' ? 'ส่งสิ่งส่งตรวจ (Lab)' : 'เบิกยา รพ.สต.',
-        timestamp,
-        operationDate,
-        yearCe: parsedDate.year,
-        month: parsedDate.month,
-        day: parsedDate.day,
-        monthKey: `${parsedDate.year}-${String(parsedDate.month).padStart(2, '0')}`,
-        fiscalYear,
-        quarter,
-        dayOfWeek,
-        lagDays,
-        unitName,
-        serviceMode,
-        prescribedBy,
-        prescriberSource,
-        dataFlags: {
-          invalidOperationDate: Boolean(rawOpDate) && !opDateParsed,
-          invalidTimestamp: Boolean(timestamp) && !timestampParsed,
-          negativeLag: lagDays < 0,
-          missingReportedTotal: !reportedTotalPresent,
-        },
-        entitlements,
-        computedTotal,
-        reportedTotal,
-        total,
-        hasMismatch,
-      };
-    })
-    .filter(Boolean);
-}
-
-export function normalizeAllData(labRawRows, drugRawRows) {
-  const labRecords = normalizeDatasetRows(labRawRows, 'lab');
-  const drugRecords = normalizeDatasetRows(drugRawRows, 'drug');
-  const allRecords = [...labRecords, ...drugRecords].sort((a, b) =>
-    b.operationDate.localeCompare(a.operationDate)
-  );
-  return {
-    labRecords,
-    drugRecords,
-    allRecords,
-    droppedRows: collectDroppedRows(labRawRows, labRecords, 'lab').concat(
-      collectDroppedRows(drugRawRows, drugRecords, 'drug')
-    ),
-  };
-}
-
-/** แถวที่ถูกตัดออกเพราะวันที่ใช้ไม่ได้ — ต้องรายงานได้ ไม่หายเงียบ */
-function collectDroppedRows(rawRows, records, datasetType) {
-  if (!Array.isArray(rawRows)) return [];
-  const kept = records.length;
-  if (rawRows.length === kept) return [];
-  const dropped = [];
-  for (const raw of rawRows) {
-    const obj = {};
-    for (const [k, v] of Object.entries(raw || {})) obj[cleanHeader(k)] = v;
     const unitName = String(
-      findFieldValue(obj, [(k) => k.includes('รายชื่อ') || k.includes('รพ.สต')])
+      pickField(normalizedObj, map.unitName, HEADER_FALLBACK.unitName, used)
     )
       .replace(/\s+/g, ' ')
       .trim();
-    const opRaw = String(findFieldValue(obj, [(k) => k.includes('วันที่ดำเนินการ')])).trim();
-    const tsRaw = String(findFieldValue(obj, [(k) => k.includes('ประทับเวลา')])).trim();
+
     if (!unitName) {
-      dropped.push({ datasetType, unitName: '', reason: 'missing-unit' });
-    } else if (!parseDateString(opRaw) && !parseDateString(tsRaw)) {
-      dropped.push({ datasetType, unitName, reason: 'invalid-date', operationDateRaw: opRaw });
+      droppedRows.push({ datasetType, unitName: '', reason: 'missing-unit' });
+      continue;
     }
+
+    const timestamp = String(
+      pickField(normalizedObj, map.timestamp, HEADER_FALLBACK.timestamp, used)
+    ).trim();
+
+    const rawOpDate = String(
+      pickField(normalizedObj, map.operationDate, HEADER_FALLBACK.operationDate, used)
+    ).trim();
+
+    const opDateParsed = parseDateString(rawOpDate);
+    const timestampParsed = parseDateString(timestamp);
+    const operationDate = opDateParsed
+      ? toDateKey(rawOpDate)
+      : timestampParsed
+        ? toDateKey(timestamp)
+        : '';
+
+    if (!operationDate) {
+      droppedRows.push({
+        datasetType,
+        unitName,
+        reason: 'invalid-date',
+        operationDateRaw: rawOpDate,
+      });
+      continue;
+    }
+
+    const parsedDate = parseDateString(operationDate);
+    if (!parsedDate) {
+      droppedRows.push({
+        datasetType,
+        unitName,
+        reason: 'invalid-date',
+        operationDateRaw: rawOpDate,
+      });
+      continue;
+    }
+
+    const serviceModeRaw = pickField(
+      normalizedObj,
+      map.serviceMode,
+      (k) =>
+        datasetType === 'lab'
+          ? k.includes('ลักษณะการส่งสิ่งส่งตรวจ')
+          : k.includes('ลักษณะการรับยา'),
+      used
+    );
+
+    const serviceMode = String(serviceModeRaw || 'ไม่ระบุ').replace(/\s+/g, ' ').trim();
+    const entitlements = extractEntitlements(normalizedObj);
+    const computedTotal = ENTITLEMENT_FIELDS.reduce(
+      (sum, f) => sum + (entitlements[f.key] || 0),
+      0
+    );
+
+    const reportedTotalRaw = pickField(normalizedObj, map.total, HEADER_FALLBACK.total, used);
+    const reportedTotal = parseNumericCell(reportedTotalRaw);
+    const reportedTotalPresent = hasNumericValue(reportedTotalRaw);
+    const total = reportedTotal > 0 ? reportedTotal : computedTotal;
+    const hasMismatch = reportedTotalPresent && reportedTotal !== computedTotal;
+
+    const prescriberRaw = String(
+      pickField(normalizedObj, map.prescribedBy, HEADER_FALLBACK.prescribedBy, used)
+    );
+    const { prescribedBy, prescriberSource } = classifyPrescriber(prescriberRaw);
+
+    const fiscalYear = getThaiFiscalYear(operationDate);
+    const quarter = getThaiFiscalQuarter(operationDate);
+    const dayOfWeek = getDayOfWeekFromDateKey(operationDate);
+    const hasValidLag = Boolean(opDateParsed && timestampParsed);
+    const lagDays = hasValidLag ? diffDays(operationDate, toDateKey(timestamp)) : null;
+
+    records.push({
+      id: `${datasetType}-${index}-${operationDate}`,
+      datasetType, // 'lab' | 'drug'
+      datasetLabel: datasetType === 'lab' ? 'ส่งสิ่งส่งตรวจ (Lab)' : 'เบิกยา รพ.สต.',
+      timestamp,
+      operationDate,
+      yearCe: parsedDate.year,
+      month: parsedDate.month,
+      day: parsedDate.day,
+      monthKey: `${parsedDate.year}-${String(parsedDate.month).padStart(2, '0')}`,
+      fiscalYear,
+      quarter,
+      dayOfWeek,
+      lagDays,
+      hasValidLag,
+      unitName,
+      serviceMode,
+      prescribedBy,
+      prescriberSource,
+      dataFlags: {
+        invalidOperationDate: Boolean(rawOpDate) && !opDateParsed,
+        invalidTimestamp: Boolean(timestamp) && !timestampParsed,
+        hasValidLag,
+        negativeLag: hasValidLag && lagDays < 0,
+        missingReportedTotal: !reportedTotalPresent,
+      },
+      entitlements,
+      computedTotal,
+      reportedTotal,
+      total,
+      hasMismatch,
+    });
   }
-  return dropped;
+
+  return { records, droppedRows };
+}
+
+export function normalizeDatasetRows(rawRows, datasetType) {
+  return normalizeDatasetRowsWithDropped(rawRows, datasetType).records;
+}
+
+export function normalizeAllData(labRawRows, drugRawRows) {
+  const lab = normalizeDatasetRowsWithDropped(labRawRows, 'lab');
+  const drug = normalizeDatasetRowsWithDropped(drugRawRows, 'drug');
+  const allRecords = [...lab.records, ...drug.records].sort((a, b) =>
+    b.operationDate.localeCompare(a.operationDate)
+  );
+  return {
+    labRecords: lab.records,
+    drugRecords: drug.records,
+    allRecords,
+    droppedRows: lab.droppedRows.concat(drug.droppedRows),
+  };
 }
